@@ -391,8 +391,6 @@ class TimelineStrip extends StatelessWidget {
                     final viewportWidth = constraints.maxWidth;
                     final contentWidth =
                         math.max(viewportWidth, viewportWidth * timelineZoom);
-                    final playheadX =
-                        (contentWidth * progress).clamp(0.5, contentWidth - 0.5);
                     final msPerPixel = safeTotal / contentWidth;
 
                     // Compute EXACT pixel start/width for every clip so cut seams
@@ -414,11 +412,12 @@ class TimelineStrip extends StatelessWidget {
                       );
                     }
 
-                    return SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      physics: const BouncingScrollPhysics(
-                        parent: AlwaysScrollableScrollPhysics(),
-                      ),
+                    return _CenteredPlayheadScroller(
+                      viewportWidth: viewportWidth,
+                      contentWidth: contentWidth,
+                      totalDurationMs: safeTotal,
+                      playheadMs: playheadMs,
+                      onSeek: onSeek,
                       child: SizedBox(
                         width: contentWidth,
                         child: GestureDetector(
@@ -1043,32 +1042,7 @@ class TimelineStrip extends StatelessWidget {
                                 );
                               }),
 
-                              // Unified Razor-Sharp Playhead Cursor Line
-                              Positioned(
-                                left: playheadX - 0.75,
-                                top: 0,
-                                bottom: 0,
-                                child: IgnorePointer(
-                                  child: Column(
-                                    children: [
-                                      Container(
-                                        width: 8,
-                                        height: 8,
-                                        decoration: const BoxDecoration(
-                                          color: Colors.white,
-                                          shape: BoxShape.circle,
-                                        ),
-                                      ),
-                                      Expanded(
-                                        child: Container(
-                                          width: 1.5,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
+
                             ],
                           ),
                         ),
@@ -1986,6 +1960,167 @@ class _TransitionPaletteBarState extends State<_TransitionPaletteBar> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// InShot / CapCut style timeline scroller:
+/// Playhead line stays FIXED in the exact horizontal center while frames/tracks
+/// scroll right-to-left underneath it. Two-way synced with playback & scrubbing.
+class _CenteredPlayheadScroller extends StatefulWidget {
+  const _CenteredPlayheadScroller({
+    required this.viewportWidth,
+    required this.contentWidth,
+    required this.totalDurationMs,
+    required this.playheadMs,
+    required this.onSeek,
+    required this.child,
+  });
+
+  final double viewportWidth;
+  final double contentWidth;
+  final int totalDurationMs;
+  final int playheadMs;
+  final ValueChanged<int> onSeek;
+  final Widget child;
+
+  @override
+  State<_CenteredPlayheadScroller> createState() =>
+      _CenteredPlayheadScrollerState();
+}
+
+class _CenteredPlayheadScrollerState extends State<_CenteredPlayheadScroller> {
+  final ScrollController _scrollCtrl = ScrollController();
+  bool _isUserDragging = false;
+  bool _isSyncing = false;
+  DateTime _lastSeekEmit = DateTime.fromMillisecondsSinceEpoch(0);
+
+  double get _targetOffset {
+    final safeTotal = widget.totalDurationMs <= 0 ? 1 : widget.totalDurationMs;
+    final ratio = (widget.playheadMs / safeTotal).clamp(0.0, 1.0);
+    return (ratio * widget.contentWidth).clamp(0.0, widget.contentWidth);
+  }
+
+  void _syncToPlayhead() {
+    if (_isUserDragging || !_scrollCtrl.hasClients) return;
+    final target = _targetOffset.clamp(0.0, _scrollCtrl.position.maxScrollExtent);
+    if ((_scrollCtrl.offset - target).abs() > 0.75) {
+      _isSyncing = true;
+      _scrollCtrl.jumpTo(target);
+      _isSyncing = false;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _syncToPlayhead());
+  }
+
+  @override
+  void didUpdateWidget(covariant _CenteredPlayheadScroller oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.playheadMs != widget.playheadMs ||
+        oldWidget.contentWidth != widget.contentWidth ||
+        oldWidget.totalDurationMs != widget.totalDurationMs) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncToPlayhead();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final halfView = widget.viewportWidth / 2.0;
+
+    return Stack(
+      children: [
+        NotificationListener<ScrollNotification>(
+          onNotification: (notification) {
+            if (notification is ScrollStartNotification &&
+                notification.dragDetails != null) {
+              _isUserDragging = true;
+            } else if (notification is ScrollEndNotification) {
+              if (_isUserDragging &&
+                  _scrollCtrl.hasClients &&
+                  widget.contentWidth > 0) {
+                final ratio =
+                    (_scrollCtrl.offset / widget.contentWidth).clamp(0.0, 1.0);
+                widget.onSeek((ratio * widget.totalDurationMs).round());
+              }
+              _isUserDragging = false;
+            } else if (notification is ScrollUpdateNotification &&
+                !_isSyncing &&
+                _scrollCtrl.hasClients &&
+                widget.contentWidth > 0) {
+              if (_isUserDragging || notification.dragDetails != null) {
+                final now = DateTime.now();
+                if (now.difference(_lastSeekEmit).inMilliseconds >= 50) {
+                  _lastSeekEmit = now;
+                  final ratio =
+                      (_scrollCtrl.offset / widget.contentWidth).clamp(0.0, 1.0);
+                  final targetMs = (ratio * widget.totalDurationMs).round();
+                  widget.onSeek(targetMs);
+                }
+              }
+            }
+            return false;
+          },
+          child: SingleChildScrollView(
+            controller: _scrollCtrl,
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(
+              parent: AlwaysScrollableScrollPhysics(),
+            ),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: halfView),
+              child: widget.child,
+            ),
+          ),
+        ),
+        // Fixed Center Playhead Line (InShot / CapCut style!)
+        Positioned(
+          left: halfView - 5,
+          top: 0,
+          bottom: 0,
+          width: 10,
+          child: IgnorePointer(
+            child: Column(
+              children: [
+                Container(
+                  width: 9,
+                  height: 9,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: EditorTheme.accent, width: 1.5),
+                    boxShadow: const [
+                      BoxShadow(color: Colors.black54, blurRadius: 4),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: Container(
+                    width: 2,
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      boxShadow: [
+                        BoxShadow(color: Colors.black87, blurRadius: 3),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

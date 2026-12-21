@@ -1,4 +1,4 @@
-# Developer Guide — CutCraft Studio (v1.2.48+54)
+# Developer Guide — CutCraft Studio (v1.2.54+60)
 
 এই ডকুমেন্টে **CutCraft Studio**-এর মাল্টি-প্ল্যাটফর্ম আর্কিটেকচার, ভিডিও ফ্রেম থাম্বনেইল ও অডিও ওয়েভফর্ম/ফ্রিকোয়েন্সি পাইপলাইন, এ পর্যন্ত করা সব বাগ ফিক্স, প্ল্যাটফর্ম চ্যানেল কন্ট্রাক্ট এবং **GitHub Actions CI/CD** পাবলিশিং গাইড নথিভুক্ত করা হয়েছে।
 
@@ -6,7 +6,7 @@
 
 ```text
 Flutter UI (lib/) — Single Codebase (Mobile, Desktop & Web)
- ├── config/app_meta.dart                    # Version (1.2.48+54) & channel names
+ ├── config/app_meta.dart                    # Version (1.2.54+60) & channel names
  ├── models/                                 # Timeline, ExportPreset (240p–4K), Capabilities
  ├── controllers/editor_controller.dart      # State, Undo/Redo, thumbnails & waveform loading
  ├── services/
@@ -263,3 +263,24 @@ Flutter UI (lib/) — Single Codebase (Mobile, Desktop & Web)
 
 ### v1.2.48+54 (2026-12-22)
 - **Fixed Infinite Web Loading Spinner (`web/index.html`)**: Added a `flutter-first-frame` listener + `MutationObserver` (`flutter-view, flt-glass-pane`) to automatically remove `#loading-indicator` (`z-index: 9999`) the instant Flutter renders its first frame.
+
+### v1.2.49+55 (2026-12-22)
+- **Global Background Export Progress Bar (`lib/widgets/background_export_bar.dart`)**: Added a persistent top bar with live `LinearProgressIndicator`, percentage, preset label, and one-tap **View / Open** button visible across **both `EditorScreen` (mobile & desktop) and `HomeScreen`** while rendering runs in the background or finishes.
+- **Fixed `_openExportSheet` Reset Bug**: Prevented `_openExportSheet` from calling `resetExportState()` while an export is actively running or completed so tapping the progress bar reopens the full live render window intact.
+
+### v1.2.50+56 (2026-12-22)
+- **InShot / CapCut Style Center-Fixed Playhead (`_CenteredPlayheadScroller`)**: The vertical playhead cursor line now stays **fixed in the exact center** of the timeline while frames and multi-track layers glide smoothly right-to-left underneath it during playback. Manually scrolling left or right live-scrubs the video preview frame-by-frame.
+
+### v1.2.51+57 (2026-12-22)
+- **Fixed Critical Timeline Freeze Bug (`_timelineVerticalScrollCtrl.dispose()` inside `_seekTo`)**: Moved the stray `dispose()` call strictly back into `dispose()` so dragging the timeline never disposes the active `ScrollController` mid-scrub.
+- **Removed Blurry Full-Screen Scrub Overlay**: Dropped the stretched `120x68` `_scrubPreviewFrame` overlay and scrub-time `setState()` storm so the preview always displays the **sharp native HD `VideoPlayer` frame**.
+- **Smooth 60fps Center-Playhead Scrolling**: Throttled `_CenteredPlayheadScroller` `onSeek` updates to `50ms` (~20 Hz) during active dragging with an exact final seek on `ScrollEndNotification`, and debounced overlay seeks to `90ms`.
+
+### v1.2.52+58 (2026-12-22)
+- **Strict Periodic & On-Exit Auto-Save**:
+  - Added `saveCurrentProjectNow()` and `lastAutoSavedAt` tracking in `EditorController`.
+  - Added a **10-second periodic auto-save timer**, **`WidgetsBindingObserver`** (`inactive` / `paused` / `hidden` / `detached` lifecycle save), **`PopScope`** back-button save-before-exit, and final `dispose()` save inside `EditorScreen`.
+  - Added a subtle green `cloud_done_rounded` auto-save indicator in the editor AppBar with the latest save timestamp tooltip.
+
+### v1.2.53+59 (2026-12-22)
+- **Full Preview Transport Controls (`_buildPlaybackBar`)**: Added **Go to First**, **Back 5s** (`-5000ms`), **Previous 1 Frame** (`-33ms`), **Play/Pause**, **Next 1 Frame** (`+33ms`), **Forward 5s** (`+5000ms`), and **Go to Last** wrapped in `FittedBox(fit: BoxFit.scaleDown)` for zero-overflow alignment on mobile & desktop.

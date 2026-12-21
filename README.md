@@ -1,4 +1,4 @@
-# CutCraft Studio (v1.2.48+54)
+# CutCraft Studio (v1.2.54+60)
 
 একই **Flutter কোডবেস** দিয়ে **Android, iOS, Web, macOS, Windows, এবং Linux**-এ চালানোর উপযোগী একটি ক্রস-প্ল্যাটফর্ম ভিডিও এডিটর অ্যাপ। এতে রয়েছে **প্রো মাল্টি-ট্র্যাক টাইমলাইন** (ভিডিও ফ্রেম থাম্বনেইল স্ট্রিপ + অডিও ফ্রিকোয়েন্সি/ওয়েভফর্ম ট্র্যাক + ইউনিফাইড প্লেহেড), **নন-ডেস্ট্রাকটিভ এডিটিং** (Undo/Redo), এবং **240p → 4K** হার্ডওয়্যার এক্সপোর্ট ইঞ্জিন (Android **Jetpack Media3 1.9.2** + iOS **AVFoundation / VideoToolbox**)।
 
@@ -6,6 +6,7 @@
 
 | Version | Date | Summary |
 | :--- | :--- | :--- |
+| **1.2.54+60** | 2026-12-22 | **2s Jump Controls & Draft Open Double-Tap Guard:** Restored **-2s** / **+2s** preview skip buttons alongside **-5s** / **+5s**, **-1f** / **+1f**, **Go to First**, and **Go to Last**; added `_openingProjectId` lock, per-card spinner, and full-screen blocking loader overlay on `HomeScreen` to prevent opening saved projects multiple times on rapid clicks. |
 | **1.2.33+39** | 2026-12-21 | **True 100% Full-Screen Layer Coverage, Separate Per-Layer Timeline Rows, Drag-and-Drop Track Reordering & Overlay Audio Detach/Attach:** `LayoutBuilder`-driven viewport sizing lets `T2+` layers cover 100% of `T1` edge-to-edge (scalable `0.15x–2.0x`); every distinct `trackIndex` now renders on its own separate timeline row (`T2`, `T3`, `A1`, `A2`...); `T2+` track headers support drag-and-drop vertical swapping (`swapTrackLayers`); added `Detach Audio` / `Attach Audio` directly on `T2+` overlay video tracks so detached audio can be edited or deleted independently. |
 | **1.2.17+23** | 2026-12-21 | **Filmora/CapCut-Style Full-Length Multi-Track Timeline, Separate V/A Bands, Lock/FX/Eye Headers & Timecode Tooltip Cards:** `totalDurationMs` now spans ALL tracks and `syncOverlayMediaDuration()` auto-expands imported videos to their TRUE full duration (no 5s/15s cap); upgraded track headers with Lock, FX & Visibility icons; separated Video filmstrip (top) and teal Audio waveform + horizontal volume gain line (bottom); styled Text blocks in royal blue (`#3B5BDB`); added dark hover tooltip cards showing `Start Time / End Time / Duration` in `HH:MM:SS:FF`. |
 | **1.2.16+22** | 2026-12-21 | **Unified T1–T7 Multi-Media Tracks, 100% Full-Screen Default, Image Import, Viewport Resize Handle & Layer Reordering:** Replaced `V1`/`V2`/`A1`/`A2` labels with unified **`T1`–`T7`** tracks where every track combines Video frames + embedded Audio waveform (blank when audio-less/detached), pure Waveform for audio-only, or Image strip for images; defaulted layers to 100% full screen (`scale: 1.0`) with direct viewport drag + corner resize handle; added `Import Image` to `Media` library with `T1`–`T7` selector and `Move Up` / `Move Down` layer reordering. |
@@ -299,3 +300,24 @@ git push origin v1.2.0
 
 ### v1.2.48+54 (2026-12-22)
 - **Fixed Infinite Web Loading Spinner (`web/index.html`)**: Added a `flutter-first-frame` listener + `MutationObserver` (`flutter-view, flt-glass-pane`) to automatically remove `#loading-indicator` (`z-index: 9999`) the instant Flutter renders its first frame.
+
+### v1.2.49+55 (2026-12-22)
+- **Global Background Export Progress Bar (`lib/widgets/background_export_bar.dart`)**: Added a persistent top bar with live `LinearProgressIndicator`, percentage, preset label, and one-tap **View / Open** button visible across **both `EditorScreen` (mobile & desktop) and `HomeScreen`** while rendering runs in the background or finishes.
+- **Fixed `_openExportSheet` Reset Bug**: Prevented `_openExportSheet` from calling `resetExportState()` while an export is actively running or completed so tapping the progress bar reopens the full live render window intact.
+
+### v1.2.50+56 (2026-12-22)
+- **InShot / CapCut Style Center-Fixed Playhead (`_CenteredPlayheadScroller`)**: The vertical playhead cursor line now stays **fixed in the exact center** of the timeline while frames and multi-track layers glide smoothly right-to-left underneath it during playback. Manually scrolling left or right live-scrubs the video preview frame-by-frame.
+
+### v1.2.51+57 (2026-12-22)
+- **Fixed Critical Timeline Freeze Bug (`_timelineVerticalScrollCtrl.dispose()` inside `_seekTo`)**: Moved the stray `dispose()` call strictly back into `dispose()` so dragging the timeline never disposes the active `ScrollController` mid-scrub.
+- **Removed Blurry Full-Screen Scrub Overlay**: Dropped the stretched `120x68` `_scrubPreviewFrame` overlay and scrub-time `setState()` storm so the preview always displays the **sharp native HD `VideoPlayer` frame**.
+- **Smooth 60fps Center-Playhead Scrolling**: Throttled `_CenteredPlayheadScroller` `onSeek` updates to `50ms` (~20 Hz) during active dragging with an exact final seek on `ScrollEndNotification`, and debounced overlay seeks to `90ms`.
+
+### v1.2.52+58 (2026-12-22)
+- **Strict Periodic & On-Exit Auto-Save**:
+  - Added `saveCurrentProjectNow()` and `lastAutoSavedAt` tracking in `EditorController`.
+  - Added a **10-second periodic auto-save timer**, **`WidgetsBindingObserver`** (`inactive` / `paused` / `hidden` / `detached` lifecycle save), **`PopScope`** back-button save-before-exit, and final `dispose()` save inside `EditorScreen`.
+  - Added a subtle green `cloud_done_rounded` auto-save indicator in the editor AppBar with the latest save timestamp tooltip.
+
+### v1.2.53+59 (2026-12-22)
+- **Full Preview Transport Controls (`_buildPlaybackBar`)**: Added **Go to First**, **Back 5s** (`-5000ms`), **Previous 1 Frame** (`-33ms`), **Play/Pause**, **Next 1 Frame** (`+33ms`), **Forward 5s** (`+5000ms`), and **Go to Last** wrapped in `FittedBox(fit: BoxFit.scaleDown)` for zero-overflow alignment on mobile & desktop.

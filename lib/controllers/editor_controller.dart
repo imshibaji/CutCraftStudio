@@ -13,6 +13,11 @@ import '../services/video_engine_channel.dart';
 enum ExportState { idle, exporting, completed, cancelled, error }
 
 class EditorController extends ChangeNotifier {
+  DateTime? _lastAutoSavedAt;
+  bool _isAutoSaving = false;
+
+  DateTime? get lastAutoSavedAt => _lastAutoSavedAt;
+  bool get isAutoSaving => _isAutoSaving;
   EditorController({
     VideoEngineChannel? engine,
     ProjectStorageService? storage,
@@ -398,7 +403,30 @@ class EditorController extends ChangeNotifier {
     _redoStack.clear();
     _currentProject = next;
     _storage.saveProject(next);
+    _lastAutoSavedAt = DateTime.now();
     notifyListeners();
+  }
+
+
+  /// Persists the active project immediately with a fresh timestamp.
+  /// Safe to call periodically, on app lifecycle pause, and before exit.
+  Future<void> saveCurrentProjectNow({bool refreshList = true, bool notify = false}) async {
+    final p = _currentProject;
+    if (p == null || _isAutoSaving) return;
+    _isAutoSaving = true;
+    try {
+      final stamped = p.copyWith(updatedAtIso: DateTime.now().toIso8601String());
+      _currentProject = stamped;
+      await _storage.saveProject(stamped);
+      if (refreshList) {
+        _savedProjects = await _storage.loadProjects();
+      }
+      _lastAutoSavedAt = DateTime.now();
+      if (notify) notifyListeners();
+    } catch (_) {
+    } finally {
+      _isAutoSaving = false;
+    }
   }
 
   void undo() {

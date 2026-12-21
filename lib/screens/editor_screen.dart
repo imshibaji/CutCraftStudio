@@ -12,6 +12,7 @@ import '../controllers/editor_controller.dart';
 import '../models/timeline_models.dart';
 import '../services/video_player_factory.dart';
 import '../theme/editor_theme.dart';
+import '../widgets/background_export_bar.dart';
 import '../widgets/export_sheet.dart';
 import '../widgets/timeline_strip.dart';
 
@@ -22,7 +23,7 @@ class EditorScreen extends StatefulWidget {
   State<EditorScreen> createState() => _EditorScreenState();
 }
 
-class _EditorScreenState extends State<EditorScreen> {
+class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver {
   VideoPlayerController? _videoController;
   String? _loadedPath;
   bool _isVideoReady = false;
@@ -31,9 +32,11 @@ class _EditorScreenState extends State<EditorScreen> {
   bool _isSkippingGap = false;
   bool _isScrubSeeking = false;
   int? _pendingScrubSourceMs;
-  Uint8List? _scrubPreviewFrame;
   Timer? _scrubResetTimer;
   final ScrollController _timelineVerticalScrollCtrl = ScrollController();
+  Timer? _autoSaveTimer;
+  EditorController? _editorRef;
+  bool _isExiting = false;
   DateTime _lastGapSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
   final ScrollController _toolbarScrollCtrl = ScrollController();
   final Map<String, VideoPlayerController> _overlayVideoControllers = {};
@@ -396,7 +399,13 @@ class _EditorScreenState extends State<EditorScreen> {
       }
       await vc.play();
       editor.setPlaying(true);
-      _syncOverlayPlayback(editor, forceSeek: true);
+      _autoSaveTimer?.cancel();
+    _editorRef?.saveCurrentProjectNow(refreshList: true);
+    WidgetsBinding.instance.removeObserver(this);
+    _scrubResetTimer?.cancel();
+    _scrubResetTimer = Timer(const Duration(milliseconds: 90), () {
+      if (mounted) _syncOverlayPlayback(editor, forceSeek: true);
+    });
     }
   }
 
@@ -421,25 +430,6 @@ class _EditorScreenState extends State<EditorScreen> {
     final clamped = ms.clamp(0, project.totalDurationMs);
     editor.setPlayhead(clamped);
 
-    // Instant zero-latency frame preview from filmstrip while dragging the cursor!
-    final thumbs = editor.thumbnails;
-    if (thumbs.isNotEmpty && project.totalDurationMs > 0) {
-      final ratio = (clamped / project.totalDurationMs).clamp(0.0, 0.999);
-      final idx = (ratio * thumbs.length).floor().clamp(0, thumbs.length - 1);
-      if (mounted) {
-        setState(() {
-          _scrubPreviewFrame = thumbs[idx];
-        });
-      }
-      _scrubResetTimer?.cancel();
-    _timelineVerticalScrollCtrl.dispose();
-      _scrubResetTimer = Timer(const Duration(milliseconds: 220), () {
-        if (mounted && _scrubPreviewFrame != null) {
-          setState(() => _scrubPreviewFrame = null);
-        }
-      });
-    }
-
     final mapped = editor.mapTimelineToSource(clamped);
     final vc = _videoController;
     if (mapped != null) {
@@ -454,7 +444,10 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   void _openExportSheet(EditorController editor) {
-    editor.resetExportState();
+    if (editor.exportState != ExportState.exporting &&
+        editor.exportState != ExportState.completed) {
+      editor.resetExportState();
+    }
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -2124,6 +2117,26 @@ class _EditorScreenState extends State<EditorScreen> {
     }
   }
 
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _editorRef?.saveCurrentProjectNow(refreshList: true);
+    }
+  }
+
+  Future<void> _saveAndExit() async {
+    if (_isExiting) return;
+    _isExiting = true;
+    await _editorRef?.saveCurrentProjectNow(refreshList: true);
+    if (mounted) {
+      Navigator.of(context).pop();
+    }
+  }
+
   @override
   void dispose() {
     _videoController?.dispose();
@@ -2133,6 +2146,7 @@ class _EditorScreenState extends State<EditorScreen> {
     }
     _overlayVideoControllers.clear();
     _scrubResetTimer?.cancel();
+    _timelineVerticalScrollCtrl.dispose();
     KeepAwakeService.setEnabled(false);
     super.dispose();
   }
@@ -2315,17 +2329,6 @@ class _EditorScreenState extends State<EditorScreen> {
                         ),
                       ),
                     ),
-                    // Instant frame-by-frame scrub thumbnail overlay while dragging timeline cursor
-                    if (_scrubPreviewFrame != null)
-                      Positioned.fill(
-                        child: IgnorePointer(
-                          child: Image.memory(
-                            _scrubPreviewFrame!,
-                            fit: BoxFit.contain,
-                            gaplessPlayback: true,
-                          ),
-                        ),
-                      ),
                     // Active Overlay Video (PiP) tracks
                     ...(project.overlayTracks
                         .where((t) =>
@@ -2615,30 +2618,103 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   Widget _buildPlaybackBar(EditorController editor) {
+    final totalMs = editor.currentProject?.totalDurationMs ?? 0;
+    const frameStepMs = 33; // ~1 frame at 30fps
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          IconButton(
-            onPressed: () => _seekTo(editor, editor.playheadMs - 2000),
-            icon: const Icon(Icons.replay_5_rounded),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      child: Center(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              IconButton(
+                tooltip: 'Go to First',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _seekTo(editor, 0),
+                icon: const Icon(Icons.first_page_rounded, size: 22),
+              ),
+              IconButton(
+                tooltip: 'Back 5s',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _seekTo(editor, editor.playheadMs - 5000),
+                icon: const Icon(Icons.replay_5_rounded, size: 22),
+              ),
+              Tooltip(
+                message: 'Back 2s',
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(18),
+                  onTap: () => _seekTo(editor, editor.playheadMs - 2000),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                    child: Text(
+                      '-2s',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: EditorTheme.textPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Previous 1 Frame',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _seekTo(editor, editor.playheadMs - frameStepMs),
+                icon: const Icon(Icons.skip_previous_rounded, size: 22),
+              ),
+              const SizedBox(width: 6),
+              FloatingActionButton.small(
+                backgroundColor: EditorTheme.accent,
+                foregroundColor: Colors.white,
+                tooltip: editor.isPlaying ? 'Pause' : 'Play',
+                onPressed: () => _togglePlayPause(editor),
+                child: Icon(
+                  editor.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                ),
+              ),
+              const SizedBox(width: 6),
+              IconButton(
+                tooltip: 'Next 1 Frame',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _seekTo(editor, editor.playheadMs + frameStepMs),
+                icon: const Icon(Icons.skip_next_rounded, size: 22),
+              ),
+              Tooltip(
+                message: 'Forward 2s',
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(18),
+                  onTap: () => _seekTo(editor, editor.playheadMs + 2000),
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                    child: Text(
+                      '+2s',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: EditorTheme.textPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Forward 5s',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _seekTo(editor, editor.playheadMs + 5000),
+                icon: const Icon(Icons.forward_5_rounded, size: 22),
+              ),
+              IconButton(
+                tooltip: 'Go to Last',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => _seekTo(editor, totalMs),
+                icon: const Icon(Icons.last_page_rounded, size: 22),
+              ),
+            ],
           ),
-          const SizedBox(width: 12),
-          FloatingActionButton.small(
-            backgroundColor: EditorTheme.accent,
-            foregroundColor: Colors.white,
-            onPressed: () => _togglePlayPause(editor),
-            child: Icon(
-              editor.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-            ),
-          ),
-          const SizedBox(width: 12),
-          IconButton(
-            onPressed: () => _seekTo(editor, editor.playheadMs + 2000),
-            icon: const Icon(Icons.forward_5_rounded),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -2767,6 +2843,7 @@ class _EditorScreenState extends State<EditorScreen> {
   @override
   Widget build(BuildContext context) {
     final editor = context.watch<EditorController>();
+    _editorRef = editor;
     final project = editor.currentProject;
 
     if (project != null) {
@@ -2838,7 +2915,11 @@ class _EditorScreenState extends State<EditorScreen> {
           ),
         ],
       ),
-      body: LayoutBuilder(
+      body: Column(
+        children: [
+          const BackgroundExportBar(),
+          Expanded(
+            child: LayoutBuilder(
         builder: (context, constraints) {
           final isWide = constraints.maxWidth >= 900;
 
@@ -2984,8 +3065,6 @@ class _EditorScreenState extends State<EditorScreen> {
             bottom: true,
             child: Column(
               children: [
-                if (editor.exportState == ExportState.exporting)
-                  _buildBackgroundExportBanner(editor),
                 Expanded(
                   flex: 5,
                   child: _buildPreviewCanvas(editor, project, aspectRatio),
@@ -3013,6 +3092,9 @@ class _EditorScreenState extends State<EditorScreen> {
             ),
           );
         },
+      ),
+          ),
+        ],
       ),
         ),
       ),

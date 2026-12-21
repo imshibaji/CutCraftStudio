@@ -7,6 +7,7 @@ import '../models/timeline_models.dart';
 import '../services/auto_update_service.dart';
 import '../services/media_picker_service.dart';
 import '../theme/editor_theme.dart';
+import '../widgets/background_export_bar.dart';
 import 'editor_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -18,6 +19,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   bool _isPicking = false;
+  String? _openingProjectId;
   UpdateInfo? _availableUpdate;
   bool _checkingUpdate = false;
 
@@ -137,7 +139,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _pickVideoAndOpenEditor() async {
-    if (_isPicking) return;
+    if (_isPicking || _openingProjectId != null) return;
     setState(() => _isPicking = true);
     try {
       final PickedMediaFile? file = await MediaPickerService.pickVideoFile();
@@ -154,12 +156,20 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openDraft(VideoProject project) async {
-    final controller = context.read<EditorController>();
-    await controller.openProject(project);
-    if (!mounted) return;
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const EditorScreen()),
-    );
+    if (_openingProjectId != null || _isPicking) return;
+    setState(() => _openingProjectId = project.id);
+    try {
+      final controller = context.read<EditorController>();
+      await controller.openProject(project);
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => const EditorScreen()),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _openingProjectId = null);
+      }
+    }
   }
 
   String _formatDuration(Duration duration) {
@@ -230,7 +240,13 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
       ),
-      body: Center(
+      body: Stack(
+        children: [
+          Column(
+        children: [
+          const BackgroundExportBar(),
+          Expanded(
+            child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 960),
           child: ListView(
@@ -273,7 +289,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     SizedBox(
                       width: double.infinity,
                       child: ElevatedButton.icon(
-                        onPressed: _isPicking ? null : _pickVideoAndOpenEditor,
+                        onPressed: (_isPicking || _openingProjectId != null)
+                            ? null
+                            : _pickVideoAndOpenEditor,
                         icon: _isPicking
                             ? const SizedBox(
                                 width: 16,
@@ -380,51 +398,125 @@ class _HomeScreenState extends State<HomeScreen> {
                 )
               else
                 ...controller.savedProjects.map(
-                  (project) => Card(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    child: ListTile(
-                      onTap: () => _openDraft(project),
-                      leading: Container(
-                        width: 48,
-                        height: 48,
-                        decoration: BoxDecoration(
-                          color: EditorTheme.surfaceElevated,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: const Icon(
-                          Icons.play_arrow_rounded,
-                          color: EditorTheme.accent,
+                  (project) {
+                    final isOpening = _openingProjectId == project.id;
+                    final isBusy = _openingProjectId != null;
+                    return Opacity(
+                      opacity: (isBusy && !isOpening) ? 0.5 : 1.0,
+                      child: Card(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        child: ListTile(
+                          enabled: !isBusy,
+                          onTap: isBusy ? null : () => _openDraft(project),
+                          leading: Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: EditorTheme.surfaceElevated,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: isOpening
+                                ? const Center(
+                                    child: SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2.2,
+                                        color: EditorTheme.accent,
+                                      ),
+                                    ),
+                                  )
+                                : const Icon(
+                                    Icons.play_arrow_rounded,
+                                    color: EditorTheme.accent,
+                                  ),
+                          ),
+                          title: Text(
+                            project.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Text(
+                            isOpening
+                                ? 'Opening project...'
+                                : '${project.clips.length} clip(s) • '
+                                    '${_formatDuration(project.totalDuration)} • '
+                                    '${project.aspectRatio.label}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: isOpening
+                                  ? EditorTheme.accent
+                                  : EditorTheme.textSecondary,
+                            ),
+                          ),
+                          trailing: IconButton(
+                            icon: const Icon(
+                              Icons.delete_outline,
+                              color: EditorTheme.textSecondary,
+                            ),
+                            onPressed: isBusy
+                                ? null
+                                : () =>
+                                    controller.deleteSavedProject(project.id),
+                          ),
                         ),
                       ),
-                      title: Text(
-                        project.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      subtitle: Text(
-                        '${project.clips.length} clip(s) • '
-                        '${_formatDuration(project.totalDuration)} • '
-                        '${project.aspectRatio.label}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: EditorTheme.textSecondary,
-                        ),
-                      ),
-                      trailing: IconButton(
-                        icon: const Icon(
-                          Icons.delete_outline,
-                          color: EditorTheme.textSecondary,
-                        ),
-                        onPressed: () =>
-                            controller.deleteSavedProject(project.id),
-                      ),
-                    ),
-                  ),
+                    );
+                  },
                 ),
             ],
           ),
         ),
+      ),
+          ),
+        ],
+      ),
+          if (_openingProjectId != null)
+            Positioned.fill(
+              child: AbsorbPointer(
+                absorbing: true,
+                child: ColoredBox(
+                  color: Colors.black54,
+                  child: Center(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 24,
+                        vertical: 18,
+                      ),
+                      decoration: BoxDecoration(
+                        color: EditorTheme.surface,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: EditorTheme.border),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.4,
+                              color: EditorTheme.accent,
+                            ),
+                          ),
+                          SizedBox(width: 14),
+                          Text(
+                            'Opening project...',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: EditorTheme.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
