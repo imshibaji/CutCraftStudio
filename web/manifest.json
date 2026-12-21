@@ -1,0 +1,11 @@
+{
+    "name": "CutCraft Studio",
+    "short_name": "CutCraft",
+    "start_url": ".",
+    "display": "standalone",
+    "background_color": "#0E0F12",
+    "theme_color": "#FF4D6D",
+    "description": "Cross-platform mobile, desktop, and web video editor (240p to 4K).",
+    "orientation": "any",
+    "prefer_related_applications": false
+}

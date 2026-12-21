@@ -1,0 +1,457 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
+
+import '../controllers/editor_controller.dart';
+import '../models/export_preset.dart';
+import '../theme/editor_theme.dart';
+
+class ExportSheet extends StatelessWidget {
+  const ExportSheet({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = context.watch<EditorController>();
+    final caps = controller.capabilities;
+    final state = controller.exportState;
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
+      decoration: const BoxDecoration(
+        color: EditorTheme.surface,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: EditorTheme.border,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Export Video',
+                    style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+                  ),
+                  Text(
+                    '~${controller.estimatedExportSizeMb.toStringAsFixed(1)} MB',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: EditorTheme.secondary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+
+              if (state == ExportState.exporting) ...[
+                _ExportProgressView(
+                  progress: controller.exportProgress,
+                  presetLabel: controller.selectedPreset.label,
+                  onCancel: controller.cancelExport,
+                ),
+              ] else if (state == ExportState.completed) ...[
+                _ExportCompletedView(
+                  filePath: controller.exportedFilePath ?? '',
+                  presetLabel: controller.selectedPreset.label,
+                  onShare: () {
+                    final path = controller.exportedFilePath;
+                    if (path != null && !path.startsWith('simulated/')) {
+                      Share.shareXFiles([XFile(path)]);
+                    }
+                  },
+                  onDone: () {
+                    controller.resetExportState();
+                    Navigator.of(context).pop();
+                  },
+                ),
+              ] else ...[
+                const Text(
+                  'Resolution (240p → 4K)',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: EditorTheme.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: ExportPreset.all.map((preset) {
+                    final isSelected = controller.selectedPreset.id == preset.id;
+                    final isSupported = caps.supportsPresetHeight(preset.height);
+
+                    return ChoiceChip(
+                      label: Text(
+                        isSupported ? preset.shortLabel : '${preset.shortLabel} (N/A)',
+                      ),
+                      selected: isSelected,
+                      onSelected: isSupported
+                          ? (_) => controller.selectExportPreset(preset)
+                          : null,
+                      selectedColor: EditorTheme.accent,
+                      backgroundColor: EditorTheme.surfaceElevated,
+                      labelStyle: TextStyle(
+                        color: !isSupported
+                            ? EditorTheme.textSecondary.withValues(alpha: 0.5)
+                            : isSelected
+                                ? Colors.white
+                                : EditorTheme.textPrimary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      side: BorderSide(
+                        color: isSelected
+                            ? EditorTheme.accent
+                            : EditorTheme.border,
+                      ),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '${controller.selectedPreset.width} × ${controller.selectedPreset.height} • '
+                  '${controller.selectedPreset.description}',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: EditorTheme.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 18),
+
+                // Frame Rate selector
+                const Text(
+                  'Frame Rate (FPS)',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: EditorTheme.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [24, 30, 60].map((fps) {
+                    final isSelected = controller.selectedFps == fps;
+                    final blocked4k60 = fps == 60 &&
+                        controller.selectedPreset.height >= 2160 &&
+                        !caps.supports60Fps4k;
+                    return Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: OutlinedButton(
+                          onPressed: blocked4k60
+                              ? null
+                              : () => controller.selectExportFps(fps),
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: isSelected
+                                ? EditorTheme.accentSoft
+                                : EditorTheme.surfaceElevated,
+                            side: BorderSide(
+                              color: isSelected
+                                  ? EditorTheme.accent
+                                  : EditorTheme.border,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          child: Text(
+                            '$fps FPS',
+                            style: TextStyle(
+                              color: isSelected
+                                  ? EditorTheme.accent
+                                  : EditorTheme.textPrimary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+                const SizedBox(height: 18),
+
+                // Codec selector
+                const Text(
+                  'Codec',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: EditorTheme.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: VideoCodec.values.map((codec) {
+                    final isSelected = controller.selectedCodec == codec;
+                    final isHevcBlocked =
+                        codec == VideoCodec.h265 && !caps.supportsHevcEncoding;
+                    return Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: OutlinedButton(
+                          onPressed: isHevcBlocked
+                              ? null
+                              : () => controller.selectExportCodec(codec),
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: isSelected
+                                ? EditorTheme.accentSoft
+                                : EditorTheme.surfaceElevated,
+                            side: BorderSide(
+                              color: isSelected
+                                  ? EditorTheme.accent
+                                  : EditorTheme.border,
+                            ),
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          child: Column(
+                            children: [
+                              Text(
+                                codec.label,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: isSelected
+                                      ? EditorTheme.accent
+                                      : EditorTheme.textPrimary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                isHevcBlocked ? 'Not supported' : codec.subtitle,
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  color: EditorTheme.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+
+                if (state == ExportState.error &&
+                    controller.exportError != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    controller.exportError!,
+                    style: const TextStyle(
+                      color: EditorTheme.accent,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 22),
+
+                ElevatedButton.icon(
+                  onPressed: controller.startExport,
+                  icon: const Icon(Icons.download_rounded),
+                  label: Text('Export ${controller.selectedPreset.shortLabel}'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ExportProgressView extends StatelessWidget {
+  const _ExportProgressView({
+    required this.progress,
+    required this.presetLabel,
+    required this.onCancel,
+  });
+
+  final double progress;
+  final String presetLabel;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final pct = (progress * 100).round();
+    return Column(
+      children: [
+        const SizedBox(height: 12),
+        SizedBox(
+          width: 84,
+          height: 84,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              CircularProgressIndicator(
+                value: progress,
+                strokeWidth: 7,
+                backgroundColor: EditorTheme.surfaceElevated,
+                color: EditorTheme.accent,
+              ),
+              Center(
+                child: Text(
+                  '$pct%',
+                  style: const TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Text(
+          'Rendering $presetLabel with hardware encoder...',
+          style: const TextStyle(color: EditorTheme.textSecondary),
+        ),
+        const SizedBox(height: 18),
+        TextButton(
+          onPressed: onCancel,
+          child: const Text('Cancel Export'),
+        ),
+      ],
+    );
+  }
+}
+
+class _ExportCompletedView extends StatelessWidget {
+  const _ExportCompletedView({
+    required this.filePath,
+    required this.presetLabel,
+    required this.onShare,
+    required this.onDone,
+  });
+
+  final String filePath;
+  final String presetLabel;
+  final VoidCallback onShare;
+  final VoidCallback onDone;
+
+  @override
+  Widget build(BuildContext context) {
+    final isSimulated = filePath.startsWith('simulated/') || kIsWeb;
+    final slashIdx = filePath.lastIndexOf('/');
+    final folderPath = slashIdx > 0 ? filePath.substring(0, slashIdx) : filePath;
+    final fileName = slashIdx > 0 ? filePath.substring(slashIdx + 1) : filePath;
+
+    return Column(
+      children: [
+        const Icon(Icons.check_circle_rounded,
+            color: EditorTheme.success, size: 50),
+        const SizedBox(height: 10),
+        Text(
+          isSimulated
+              ? '$presetLabel Export Preview Ready'
+              : '$presetLabel Export Complete!',
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 12),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: EditorTheme.surfaceElevated,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: EditorTheme.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.folder_open_rounded,
+                      size: 16, color: Color(0xFF0D9488)),
+                  const SizedBox(width: 6),
+                  const Expanded(
+                    child: Text(
+                      'Export File Location',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    onPressed: () {
+                      Clipboard.setData(ClipboardData(text: filePath));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Export path copied to clipboard'),
+                          duration: Duration(seconds: 2),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.copy_rounded, size: 14),
+                    label: const Text('Copy Path', style: TextStyle(fontSize: 11)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              SelectableText(
+                'File: $fileName',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 2),
+              SelectableText(
+                'Folder: $folderPath',
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: EditorTheme.textSecondary,
+                ),
+              ),
+              if (isSimulated) ...[
+                const SizedBox(height: 6),
+                const Text(
+                  'Web/Desktop preview mode runs a simulated export. Build & run on Android (Media3) or iOS (AVFoundation) to render and save the real MP4 file to this device path.',
+                  style: TextStyle(fontSize: 10.5, color: Color(0xFFF59E0B)),
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: isSimulated ? null : onShare,
+                icon: const Icon(Icons.folder_shared_outlined),
+                label: const Text('Open / Share'),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: ElevatedButton(
+                onPressed: onDone,
+                child: const Text('Done'),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}

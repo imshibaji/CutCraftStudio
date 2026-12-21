@@ -1,0 +1,28 @@
+name: cutcraft_video_editor
+description: Cross-platform video editor (Mobile, Desktop & Web) with Flutter UI and Native Media3 / AVFoundation engines supporting 240p to 4K export.
+publish_to: "none"
+version: 1.2.26+32
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  provider: ^6.1.2
+  image_picker: ^1.1.2
+  video_player: ^2.9.2
+  path_provider: ^2.1.4
+  shared_preferences: ^2.3.2
+  uuid: ^4.5.1
+  share_plus: ^10.0.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/branding/

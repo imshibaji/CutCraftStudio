@@ -1,0 +1,207 @@
+# CutCraft Studio (v1.2.26+32)
+
+একই **Flutter কোডবেস** দিয়ে **Android, iOS, Web, macOS, Windows, এবং Linux**-এ চালানোর উপযোগী একটি ক্রস-প্ল্যাটফর্ম ভিডিও এডিটর অ্যাপ। এতে রয়েছে **প্রো মাল্টি-ট্র্যাক টাইমলাইন** (ভিডিও ফ্রেম থাম্বনেইল স্ট্রিপ + অডিও ফ্রিকোয়েন্সি/ওয়েভফর্ম ট্র্যাক + ইউনিফাইড প্লেহেড), **নন-ডেস্ট্রাকটিভ এডিটিং** (Undo/Redo), এবং **240p → 4K** হার্ডওয়্যার এক্সপোর্ট ইঞ্জিন (Android **Jetpack Media3 1.9.2** + iOS **AVFoundation / VideoToolbox**)।
+
+## Version Highlights
+
+| Version | Date | Summary |
+| :--- | :--- | :--- |
+| **1.2.26+32** | 2026-12-21 | **True 100% Full-Screen Layer Coverage, Separate Per-Layer Timeline Rows, Drag-and-Drop Track Reordering & Overlay Audio Detach/Attach:** `LayoutBuilder`-driven viewport sizing lets `T2+` layers cover 100% of `T1` edge-to-edge (scalable `0.15x–2.0x`); every distinct `trackIndex` now renders on its own separate timeline row (`T2`, `T3`, `A1`, `A2`...); `T2+` track headers support drag-and-drop vertical swapping (`swapTrackLayers`); added `Detach Audio` / `Attach Audio` directly on `T2+` overlay video tracks so detached audio can be edited or deleted independently. |
+| **1.2.17+23** | 2026-12-21 | **Filmora/CapCut-Style Full-Length Multi-Track Timeline, Separate V/A Bands, Lock/FX/Eye Headers & Timecode Tooltip Cards:** `totalDurationMs` now spans ALL tracks and `syncOverlayMediaDuration()` auto-expands imported videos to their TRUE full duration (no 5s/15s cap); upgraded track headers with Lock, FX & Visibility icons; separated Video filmstrip (top) and teal Audio waveform + horizontal volume gain line (bottom); styled Text blocks in royal blue (`#3B5BDB`); added dark hover tooltip cards showing `Start Time / End Time / Duration` in `HH:MM:SS:FF`. |
+| **1.2.16+22** | 2026-12-21 | **Unified T1–T7 Multi-Media Tracks, 100% Full-Screen Default, Image Import, Viewport Resize Handle & Layer Reordering:** Replaced `V1`/`V2`/`A1`/`A2` labels with unified **`T1`–`T7`** tracks where every track combines Video frames + embedded Audio waveform (blank when audio-less/detached), pure Waveform for audio-only, or Image strip for images; defaulted layers to 100% full screen (`scale: 1.0`) with direct viewport drag + corner resize handle; added `Import Image` to `Media` library with `T1`–`T7` selector and `Move Up` / `Move Down` layer reordering. |
+| **1.2.15+21** | 2026-12-21 | **Chrome Compile Fix (`isAudioDetached` field):** Moved `final bool isAudioDetached;` from `OverlayTrackItem` into `VideoClip` in `lib/models/timeline_models.dart`. |
+| **1.2.14+20** | 2026-12-21 | **Unified V1/V2/A1/A2 Multi-Layer NLE Tracks, Detach/Attach Audio & Audio Mixer:** Merged video frames + embedded audio waveform inside unified `V1` clips; renamed tracks to clean NLE layers (`V1`, `V2`, `A1`, `A2`); removed the redundant `+ Overlay` button in favor of choosing Track 1/2/3 directly from `Media`; added `Detach`/`Attach` audio toggle linking `V1` clips to `A1+` audio tracks; added `Mixer` sheet with per-track faders, mute buttons, and `Duck BGM 25%`; sorted video layer compositing so higher tracks render on top. |
+| **1.2.13+19** | 2026-12-21 | **Live Overlay Video/Waveform Previews, Keyframe Markers & Single-Line Scrollable Toolbar:** Imported overlay video tracks now extract real thumbnails & waveforms, render filmstrip frames + golden keyframe diamond (`◆`) markers on the timeline, and play live via dedicated `VideoPlayerController` inside the main preview canvas; `BGM` tracks display live waveforms; editing tools now stay on a single compact line with a visible draggable `Scrollbar` on both Desktop and Mobile layouts. |
+| **1.2.12+18** | 2026-12-21 | **Chrome Compile Fix (`addChip` scope):** Moved the Chroma Key `addChip(...)` call into `_buildAppliedFxStrip` and used `_AppliedFxRow` inside `_showAppliedFxSheet` in `lib/screens/editor_screen.dart`. |
+| **1.2.11+17** | 2026-12-21 | **Media Library, Chroma Key (Color → Transparent), Keyframing, Inline BGM Ducking & Overlay Matching:** Added `Media` library sheet (`ImagePicker` video import + audio/BGM bin with 1-tap `+ Timeline`); added `ChromaKeyConfig` (Green/Blue/Black/White/custom color + tolerance/feather/spill sliders) for both main clips and overlays; added `KeyframePoint` animation (`sampleAt` linear interpolation for X/Y/scale/opacity); added `Duck BGM` timeline volume matcher, live `BGM %` badges, `Match Canvas`, and `Match Main Clip` duration sync. |
+| **1.2.10+16** | 2026-12-21 | **Timeline RenderFlex Overflow Fix:** Fixed horizontal overflow in narrow `_ResizableTimelineBlock` (`LayoutBuilder` + `ClipRect` hides text/icon when narrow) and 7px bottom overflow in `_TrackLabelBadge` (`FittedBox` + adaptive sizing on compact `TXT` lanes). |
+| **1.2.9+15** | 2026-12-21 | **Pro Audio DSP (EQ/Reverb/Echo/Compressor), Applied FX Inspector, Editable Title Tracks & Multi-Line Resizable Overlays:** Added 5-band Equalizer (`60Hz–14kHz` + presets), Reverb, Echo/Delay, Compressor & Noise Gate per clip (`AudioDspConfig`); added Applied FX chip bar + `FX List` inspector to view/edit/remove any effect; added dedicated `TXT`, `OVR` (Video PiP), and `BGM` (Audio) multi-line timeline tracks with drag-to-move, left/right resize handles, vertical track-height resize handles, draggable canvas titles/PiP overlays, and full editors. |
+| **1.2.8+14** | 2026-12-21 | **Compile Fix (`VideoClip.copyWith`):** Added missing `int? sourceDurationMs` named parameter to `VideoClip.copyWith(...)` in `lib/models/timeline_models.dart`. |
+| **1.2.7+13** | 2026-12-21 | **Playback Gap-Skipping, Smooth Zero-Pause Transitions & Live FX Fix:** Added `mapTimelineToSource`/`mapSourceToTimeline`/`nextClipAfter` so deleted clip segments are automatically skipped during playback; fixed Chrome transition pauses/stutter by keeping the `VideoPlayer` PlatformView widget tree constant and rendering fade/flash/wipe/slide/zoom smoothly via curtains & `Matrix4`; fixed `syncActualVideoDuration` preserving per-clip FX/transitions; added cross-platform tint/brightness overlays and live Audio FX gain/speed sync for instant preview feedback. |
+| **1.2.6+12** | 2026-12-21 | **Chrome Compile Fix (`const Text`):** Removed invalid `const` from the dynamic `Clip ${ctrl.selectedClipIndex + 1} Filters & Gradients` heading in `lib/screens/editor_screen.dart` and moved `const` onto `TextStyle`. |
+| **1.2.5+11** | 2026-12-21 | **Per-Clip Scoped FX, Drag-and-Drop Transitions, Live Transition Preview & Silent Cut/Delete:** Moved `ColorAdjustments` (filters, gradients, brightness/contrast/saturation) onto individual `VideoClip`s so edits affect ONLY the selected segment (e.g. `5s–10s`), added live playhead-synced speed/volume & transition animations (`fade`, `slideLeft`, `slideRight`, `zoomIn`, `flashWhite`, `wipe`), added draggable transition chips onto glowing timeline cut seams, and removed all cut/delete toast/SnackBar messages. |
+| **1.2.4+10** | 2026-12-21 | **Audio FX, Denoise, Speed Slider, Color Gradients & Transitions:** Added per-clip Audio FX presets & Noise Denoise slider (`0–100%`), Volume slider (`0–200%`), continuous Speed slider (`0.25x–4.0x`), 10 Color Filter presets, 7 live Color Gradient overlays with intensity slider, manual Brightness/Contrast/Saturation sliders, and 7 Clip Transition effects with duration control (`0.2s–1.5s`). |
+| **1.2.3+9** | 2026-12-21 | **Pixel-Exact Cut Seams, Slim Trim Handles, Multi-Cut Delete & Keyboard Shortcuts:** Aligned clips with exact pixel positioning so cut seams appear directly under the playhead cursor, sliced video frame thumbnails per clip segment, slimmed trim handles to `5px` (with `18px` invisible drag hit zone), added `Delete` button + `Delete`/`Backspace` keyboard shortcut (plus `S`/`Ctrl+B` Cut, `Space` Play/Pause, `Cmd/Ctrl+Z` Undo/Redo), and added `Clip X/Y` indicator badge. |
+| **1.2.2+8** | 2026-12-21 | **Real Duration, Real Web Frames & CapCut-Style Timeline:** Synced actual video duration from `VideoPlayerController` (fixed 15s lock), added HTML5 `<video>` + `<canvas>` real frame thumbnail extraction on Web, added timeline zoom/expand (`0.5x–6.0x`), full-video overview mini-map, interactive left/right trim handles, quick `Cut` button, and dense CapCut-style mirrored audio waveform with transient peak dots. |
+| **1.2.1+7** | 2026-12-21 | Fixed Chrome/Web compile error (`const Center` wrapping non-`const` `ConstrainedBox`) in `lib/screens/editor_screen.dart`. |
+| **1.2.0+6** | 2026-12-21 | **Pro Multi-Track Timeline & Complete Lifecycle README:** Added time ruler, repeating video frame thumbnail track (`VID`), stereo mirrored audio frequency/waveform track (`AUD`) with `dB`/`MUTED` badges, native PCM waveform extraction (`MediaExtractor`/`MediaCodec` on Android & `AVAssetReader` on iOS) with deterministic Web/Desktop fallback, and full end-to-end Initialize → Create → Debug → Launch documentation in `README.md`. |
+| **1.1.0+5** | 2026-12-21 | Multi-platform upgrade (Web, Desktop, Mobile), conditional `dart:io` imports, responsive Studio layout (`>= 900px`), fixed duplicate Android `MainActivity.kt`, added `web/` PWA scaffolding, and `.github/workflows/multiplatform-release.yml`. |
+| **1.0.3+4** | 2026-12-21 | Cleaned Dart analyzer warnings (`dart:typed_data`, `const`, `.withValues(alpha:)`). |
+| **1.0.2+3** | 2026-12-21 | Migrated `CardTheme` → `CardThemeData` for Flutter Material 3 compatibility. |
+| **1.0.1+2** | 2026-12-21 | Added explicit Flutter Android v2 embedding (`flutterEmbedding = 2`) and media permissions. |
+| **1.0.0+1** | 2026-12-21 | Initial Flutter + Native Media3 / AVFoundation scaffold with 240p → 4K export presets. |
+
+## Core Features
+- **Video Frame Thumbnail Track (`VID`):** টাইমলাইনে প্রতিটি ক্লিপের ফ্রেম থাম্বনেইল সারিবদ্ধভাবে দেখা যায়।
+- **Audio Frequency / Waveform Track (`AUD`):** ভিডিওর অডিও লেভেল ও ফ্রিকোয়েন্সি স্টেরিও ওয়েভফর্ম বার ও পিক লাইনের মাধ্যমে স্পষ্টভাবে বোঝা যায় (`Mute` করলে স্বয়ংক্রিয়ভাবে `MUTED` ব্যাজ ও ডিম কালার)।
+- **Non-Destructive Timeline & Editing:** Split, trim, speed (`0.5x` – `3.0x`), mute/unmute, aspect ratio (`Original`, `9:16`, `16:9`, `1:1`, `4:5`), text overlays, color filters (`None`, `Vivid`, `Cinema`, `Mono`), Undo/Redo, এবং `SharedPreferences` ড্রাফট সেভিং।
+- **240p → 4K Hardware Export:** `240p`, `360p`, `480p`, `720p`, `1080p`, `2K (1440p)`, `4K (UHD)` • `24 / 30 / 60 FPS` • `H.264 / H.265 (HEVC)` • অটোমেটিক হার্ডওয়্যার ক্যাপাবিলিটি চেক ও আনুমানিক ফাইল সাইজ।
+- **Responsive Multi-Platform UI:** মোবাইলে ভার্টিক্যাল লেআউট এবং ডেস্কটপ/ওয়েবে (`>= 900px`) side-by-side Studio লেআউট।
+
+---
+
+## ১. Prerequisites (প্রয়োজনীয় সফটওয়্যার)
+- **Flutter SDK** (`stable`, Dart `>= 3.3.0`)
+- **VS Code** (Flutter & Dart এক্সটেনশনসহ) বা **Android Studio**
+- **Android Build:** JDK 17 + Android SDK (`minSdk = 24`)
+- **iOS / macOS Build:** macOS + Xcode + CocoaPods
+- **Web Build:** Google Chrome বা Microsoft Edge
+
+---
+
+## ২. Project Initialize & Create (সব প্ল্যাটফর্ম ফাইল তৈরি)
+
+ZIP আনজিপ করে প্রজেক্ট ফোল্ডারে যান এবং বাকি প্ল্যাটফর্ম ফোল্ডারগুলো জেনারেট করুন:
+
+```bash
+cd cutcraft_video_editor
+
+# সব প্ল্যাটফর্ম সাপোর্ট চালু করুন
+flutter config --enable-web --enable-macos-desktop --enable-windows-desktop --enable-linux-desktop
+
+# যে প্ল্যাটফর্ম ফোল্ডারগুলো এখনো নেই (ios, macos, windows, linux) সেগুলো তৈরি করুন
+# এটি আপনার lib/, android/, web/ বা কাস্টম Native কোড মুছবে না
+flutter create --platforms=ios,macos,windows,linux --org com.shibaji.cutcraft .
+
+# ডিপেন্ডেন্সি ইনস্টল করুন
+flutter pub get
+```
+
+### Android সেটআপ যাচাই
+- `android/app/build.gradle.kts`-এ `minSdk = 24` এবং `media3Version = "1.9.2"` (`media3-common`, `media3-effect`, `media3-transformer`) আগেই সেট করা আছে।
+- `android/app/src/main/kotlin/com/shibaji/cutcraft/cutcraft_video_editor/MainActivity.kt`-এ `VideoEnginePlugin` রেজিস্টার করা আছে।
+- `android/app/src/main/AndroidManifest.xml`-এ `flutterEmbedding = 2` ও `READ_MEDIA_VIDEO` পারমিশন দেওয়া আছে।
+
+### iOS ১-বারের সেটআপ (Xcode)
+`flutter create` করার পর Xcode-এ `ios/Runner.xcworkspace` ওপেন করে:
+1. বাম পাশের `Runner` ফোল্ডারে রাইট-ক্লিক → **Add Files to "Runner"** দিয়ে `ios/Runner/VideoEnginePlugin.swift` যুক্ত করুন।
+2. `ios/Runner/Info.plist`-এ নিচের পারমিশনগুলো যোগ করুন:
+   ```xml
+   <key>NSPhotoLibraryUsageDescription</key>
+   <string>Select videos to edit in CutCraft Studio.</string>
+   <key>NSCameraUsageDescription</key>
+   <string>Record videos to edit in CutCraft Studio.</string>
+   ```
+
+---
+
+## ৩. Verify, Run & Debug (টেস্ট ও ডিবাগ)
+
+```bash
+# স্ট্যাটিক অ্যানালাইসিস ও ইউনিট/উইজেট টেস্ট
+flutter analyze --no-fatal-infos
+flutter test
+
+# সংযুক্ত ডিভাইস ও এমুলেটরের তালিকা দেখুন
+flutter devices
+
+# টার্গেট প্ল্যাটফর্মে রান করুন
+flutter run -d chrome              # Web
+flutter run -d macos               # macOS Desktop
+flutter run -d windows             # Windows Desktop
+flutter run -d linux               # Linux Desktop
+flutter run -d <android-id>        # Android ফোন/এমুলেটর
+flutter run -d <ios-id>            # iOS সিমুলেটর/iPhone
+```
+
+### VS Code ও Native ডিবাগিং
+- **Breakpoints & Step Debug:** VS Code-এ প্রজেক্ট ওপেন করে যেকোনো `.dart` ফাইলে ব্রেকপয়েন্ট বসান এবং **`F5`** চাপুন।
+- **Hot Reload / Restart:** `flutter run` চলাকালীন **`r`** (Hot Reload) বা **`R`** (Hot Restart) চাপুন।
+- **Android Native Logs (`VideoEnginePlugin.kt`):**
+  ```bash
+  adb logcat | grep -E "CutCraft|VideoEngine|Transformer|AndroidRuntime"
+  ```
+- **Performance / 60 FPS Profiling:** `flutter run` টার্মিনালে দেখানো **Flutter DevTools** লিংকে ক্লিক করে CPU, Memory ও Frame Timeline চেক করুন।
+
+---
+
+## ৪. Build & Launch (ম্যানুয়াল রিলিজ বিল্ড)
+
+```bash
+# Android APK ও Play Store AAB
+flutter build apk --release
+flutter build appbundle --release
+
+# iOS (Xcode archive/upload করার আগে)
+flutter build ios --release --no-codesign
+
+# Web (Firebase Hosting / Vercel / Netlify / GitHub Pages)
+flutter build web --release
+
+# Desktop
+flutter build macos --release
+flutter build windows --release
+flutter build linux --release
+```
+
+---
+
+## ৫. Automated Launch via GitHub Actions CI/CD
+
+প্রজেক্টের `.github/workflows/multiplatform-release.yml` ফাইলটি স্বয়ংক্রিয়ভাবে `analyze_and_test`-এর পর **Web, Android (APK + AAB), iOS, macOS, Windows, এবং Linux** বিল্ড করে।
+
+```bash
+git init
+git add .
+git commit -m "release: CutCraft Studio v1.2.0"
+git remote add origin <your-github-repo-url>
+git push -u origin main
+
+# সব প্ল্যাটফর্ম বিল্ড করে GitHub Release পাবলিশ করতে:
+git tag v1.2.0
+git push origin v1.2.0
+```
+
+**Optional Android Signing Secrets** (GitHub Repo → **Settings → Secrets and variables → Actions**):
+- `ANDROID_KEYSTORE_BASE64`
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+
+---
+
+## ৬. আরও জানুন
+সব বাগ ফিক্সের ইতিহাস, প্ল্যাটফর্ম চ্যানেল কন্ট্রাক্ট, ওয়েভফর্ম পাইপলাইন এবং ট্রাবলশুটিং গাইডের জন্য **`DEVELOPER_GUIDE.md`** দেখুন।
+
+
+### v1.2.26+32
+- **All-Track Cut (`splitClipAtPlayhead`)**: Cutting at the playhead now splits **every** timeline track simultaneously—`T1` main clips, every `T2+` overlay video/image/audio track, detached audio clips (with automatic second-half re-linking), and text overlays—preserving filmstrips, waveforms, and per-item properties.
+- **Audible Detached Audio Sync**: Detached audio items remain audible in sync with video playback and movement as long as they stay on the timeline; deleting or muting the detached audio item silences only that segment.
+- **Auto Separate Track Creation**: Importing or adding new overlay video, image, or audio items now defaults to **Auto (New Track)** (`_nextUnusedTrackIndex`), so every added layer opens its own distinct timeline row instead of piling into the same track.
+
+
+### v1.2.26+32
+- **Chrome Compile Fix**: Added optional `String? id` parameter to `OverlayTrackItem.copyWith` and `TextOverlay.copyWith` in `lib/models/timeline_models.dart` so multi-track `splitClipAtPlayhead()` assigns unique IDs to second-half split segments cleanly.
+
+
+### v1.2.26+32
+- **Razor-Thin Cut Seams**: Removed the 1.5px gap and rounded corners on `T1` clips (`margin: EdgeInsets.zero`, `BorderRadius.zero`, hairline `0.4px` seam) and tightened `T2+` overlay/audio/text block borders (`0.65px`, `1.5px` radius) so cut positions appear as crisp, thin precision lines.
+- **Timeline Marker Points**: Added persisted `markersMs` on `VideoProject`, `addMarkerAtPlayhead` / `removeMarkerAt` / `clearMarkers` in `EditorController`, a `Marker` toolbar button, and clickable amber marker pins with thin vertical guide lines on the timeline ruler (tap to jump, long-press to remove).
+- **True 15%–400% Zoom & Unbounded Panning**: Replaced `Align` with `Positioned` inside the preview `LayoutBuilder` `Stack` for `T2+` video/image layers so scaling above `100%` (up to `400%`!) stays smoothly draggable and movable even when zoomed edges extend off-screen (`xRatio`/`yRatio` range `-2.0..3.0`), plus subtle translucent guide borders when zoomed, `Pan X`/`Pan Y` sliders, and a `Reset 100%` button.
+
+
+### v1.2.26+32
+- **Seamless Overlay Cut Continuation (`sourceStartMs`)**: Added `sourceStartMs` to `OverlayTrackItem` (`copyWith`, `toJson`, `fromJson`). Splitting any `T2+` overlay/audio track now advances the second half's `sourceStartMs` by `playhead - startTimeMs`, and left-edge trimming shifts `sourceStartMs` so interior sections play seamlessly without restarting from `00:00`.
+- **Export Output Location & Copy Path**: Upgraded `_ExportCompletedView` in `lib/widgets/export_sheet.dart` with a selectable `File` & `Folder` location card, one-tap `Copy Path` button, `Open / Share` action on mobile, and a clear Web/Desktop simulation note explaining real MP4 output paths on Android/iOS.
+
+
+### v1.2.26+32
+- **Strict Track Lock Protection**: Locked tracks (`T1` = 1, `T2+` = `trackIndex + 2`, Audio = `100 + trackIndex`) now block all cuts, deletes, moves, trims, swaps, canvas drags, and property edits until unlocked.
+- **Exact Selected Segment Deletion**: Added `selectedOverlayId` and `deleteSelectedItem()` in `EditorController` with a crisp white selection border on `TimelineStrip`. Pressing Delete / Backspace or the toolbar Delete button now deletes **only** the selected split overlay/audio segment—keeping before and after segments intact!
+- **Full T1-Parity FX Across All Tracks (`T2+`)**: Added `adjustments`, `transitionIn`, `transitionDurationMs`, `audioEffect`, and `speed` to `OverlayTrackItem`, with live preview `ColorFiltered` + playback speed/audio FX sync and full Filter, Transition, Speed, and Audio Effect controls inside `_showEditOverlayTrackSheet`.
+
+
+### v1.2.26+32
+- **Brand App & Launch Icons**: Created a custom obsidian-slate play-cut launch icon (`assets/branding/cutcraft_icon.png`) and generated all platform icon sets: Android (`mipmap-mdpi` through `xxxhdpi`), iOS (`AppIcon.appiconset` 20px–1024px), Web (`favicon.png`, `Icon-192/512`, maskable icons), macOS (`macos_app_icon_*.png`), and Windows multi-size ICO (`cutcraft_app_icon.ico`).
+- **GitHub Releases Auto-Updater**: Added cross-platform `AutoUpdateService` (`auto_update_service.dart`, `auto_update_io.dart`, `auto_update_web.dart`) with silent background startup checks, semantic version comparison, progress dialog, and automatic installer download & launch on Desktop (macOS/Windows/Linux) and APK download on Android.
+- **Hardened Multi-Platform CI/CD**: Fixed `secrets` expression check in `build_android`, synced `AppMeta.buildNumber` to `30`, injected macOS/Windows branded icons inside CI, and standardized Android release artifact names (`cutcraft-android.apk` / `cutcraft-android.aab`) for reliable auto-update matching.
+
+
+### v1.2.26+32
+- **Full Image Format Support (PNG, JPG, JPEG, WebP, GIF, BMP)**: Cached real `XFile.readAsBytes()` in `EditorController._mediaImageBytes` so imported images render instantly on both the Timeline filmstrip and Preview Viewport (with transparent PNG backgrounds & `BoxFit.contain` + `Image.network` fallback).
+- **Real Audio Import (`Import Audio`)**: Replaced the dummy `+ Quick BGM` stub with `AudioPickerService` (`dart:html` audio picker on Web supporting `.mp3`, `.wav`, `.m4a`, `.aac`, `.ogg`, `.flac` with auto duration detection) and wired live `VideoPlayerController` playback for non-detached imported audio tracks!
+- **Real Filter Presets & Live T2+ Transitions**: Added `_buildColorFilter(ColorAdjustments)` computing true 4×5 color matrices for `BW`, `Warm`, `Cool`, `Vintage`, `Vivid`, `Cinema`, and `Dramatic` presets, and animated `fade`, `slideLeft`, `slideRight`, and `zoomIn` transitions live on `T2+` overlay layers.
+
+
+### v1.2.26+32
+- **Chrome Compile Fix**: Added missing `import '../services/audio_picker_service.dart';` at the top of `lib/screens/editor_screen.dart` so `AudioPickerService.pickAudioFile()` resolves cleanly.
