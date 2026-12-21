@@ -68,12 +68,23 @@ jobs:
         with:
           name: cutcraft-web
           path: cutcraft-web.zip
+      - name: Prepare GitHub Pages bundle (base-href, .nojekyll, 404.html)
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        run: |
+          rm -rf build/web-pages
+          cp -R build/web build/web-pages
+          REPO_NAME="${{ github.event.repository.name }}"
+          sed -i "s|<base href=\"/\">|<base href=\"/${REPO_NAME}/\">|g" build/web-pages/index.html
+          touch build/web-pages/.nojekyll
+          cp build/web-pages/index.html build/web-pages/404.html
+          echo "Pages index.html base href:"
+          grep "base href" build/web-pages/index.html
       - name: Upload Web bundle for GitHub Pages
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
         uses: actions/upload-pages-artifact@v3
         continue-on-error: true
         with:
-          path: build/web
+          path: build/web-pages
 
   build_android:
     name: Build Android (APK & AAB)

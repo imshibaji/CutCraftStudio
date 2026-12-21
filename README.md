@@ -1,4 +1,4 @@
-# CutCraft Studio (v1.2.41+47)
+# CutCraft Studio (v1.2.43+49)
 
 একই **Flutter কোডবেস** দিয়ে **Android, iOS, Web, macOS, Windows, এবং Linux**-এ চালানোর উপযোগী একটি ক্রস-প্ল্যাটফর্ম ভিডিও এডিটর অ্যাপ। এতে রয়েছে **প্রো মাল্টি-ট্র্যাক টাইমলাইন** (ভিডিও ফ্রেম থাম্বনেইল স্ট্রিপ + অডিও ফ্রিকোয়েন্সি/ওয়েভফর্ম ট্র্যাক + ইউনিফাইড প্লেহেড), **নন-ডেস্ট্রাকটিভ এডিটিং** (Undo/Redo), এবং **240p → 4K** হার্ডওয়্যার এক্সপোর্ট ইঞ্জিন (Android **Jetpack Media3 1.9.2** + iOS **AVFoundation / VideoToolbox**)।
 
@@ -269,3 +269,10 @@ git push origin v1.2.0
 ### v1.2.41+47 (2026-12-22)
 - **Best-Effort Multi-Platform GitHub Release**: Updated `publish_release` in `.github/workflows/multiplatform-release.yml` to run with `if: always()` after `analyze_and_test` passes, so **all successfully built platform packages are published immediately** even if another platform fails (with a per-platform status table in Release notes + GitHub Actions warning annotation).
 - **Android Plugin Lint Safeguard (`android/build.gradle.kts`)**: Disabled `lintVital` tasks across `subprojects` in addition to Java 21 JDK so third-party plugins (like `image_picker_android`) cannot crash release APK/AAB builds.
+
+### v1.2.42+48 (2026-12-22)
+- **Disabled GitHub Pages Deployment**: Removed `deploy_web_pages`, `upload-pages-artifact`, and `pages: write` / `id-token: write` permissions from `.github/workflows/multiplatform-release.yml` while keeping `cutcraft-web.zip` in GitHub Releases alongside Android, iOS, macOS, Windows, and Linux.
+
+### v1.2.43+49 (2026-12-22)
+- **Fixed GitHub Pages Black/Blank Screen & Re-Enabled Live Web Deploy**: Restored `deploy_web_pages` in `.github/workflows/multiplatform-release.yml` with automatic `<base href="/<repo-name>/">` rewriting (`build/web-pages/index.html`), `.nojekyll`, and `404.html` SPA fallback (while keeping root `/` in `cutcraft-web.zip`).
+- **Branded Web Loading Screen (`web/index.html`)**: Added favicon/apple-touch-icon links and a cyan spinner loading indicator so users never see an empty dark screen while Flutter Web initializes.
