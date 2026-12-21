@@ -1232,75 +1232,6 @@ class _EditorScreenState extends State<EditorScreen> {
     );
   }
 
-  Future<void> _showAddOverlayTrackSheet(EditorController editor) async {
-    final labelCtrl = TextEditingController();
-    OverlayTrackType selectedType = OverlayTrackType.video;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: EditorTheme.surface,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => SafeArea(
-          child: Padding(
-            padding: EdgeInsets.only(
-              left: 16,
-              right: 16,
-              top: 16,
-              bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Add Multi-Line Overlay Track',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 10,
-                  children: OverlayTrackType.values.map((t) {
-                    return ChoiceChip(
-                      label: Text(t.label),
-                      selected: selectedType == t,
-                      selectedColor: t == OverlayTrackType.video
-                          ? const Color(0xFFA855F7)
-                          : const Color(0xFF10B981),
-                      onSelected: (_) => setSheetState(() => selectedType = t),
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: labelCtrl,
-                  decoration: InputDecoration(
-                    labelText: selectedType == OverlayTrackType.video
-                        ? 'Overlay Label (e.g. Facecam PiP)'
-                        : 'Audio Label (e.g. Background Music)',
-                  ),
-                ),
-                const SizedBox(height: 14),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton(
-                    onPressed: () {
-                      editor.addOverlayTrack(
-                        type: selectedType,
-                        label: labelCtrl.text,
-                      );
-                      Navigator.pop(ctx);
-                    },
-                    child: const Text('Add Track at Playhead'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   void _showEditOverlayTrackSheet(EditorController editor, OverlayTrackItem initial) {
     const ckColors = [0xFF00FF00, 0xFF0047FF, 0xFF000000, 0xFFFFFFFF, 0xFF00E5FF, 0xFFFF00E5];
     showModalBottomSheet<void>(
@@ -2218,12 +2149,12 @@ class _EditorScreenState extends State<EditorScreen> {
     if (trType != TransitionType.none && trProgress < 1.0) {
       switch (trType) {
         case TransitionType.slideLeft:
-          trMatrix.translate((1.0 - trProgress) * 180.0, 0.0);
+          trMatrix.translateByDouble((1.0 - trProgress) * 180.0, 0.0, 0.0, 1.0);
         case TransitionType.slideRight:
-          trMatrix.translate(-(1.0 - trProgress) * 180.0, 0.0);
+          trMatrix.translateByDouble(-(1.0 - trProgress) * 180.0, 0.0, 0.0, 1.0);
         case TransitionType.zoomIn:
           final s = 0.80 + (0.20 * trProgress);
-          trMatrix.scale(s, s, 1.0);
+          trMatrix.scaleByDouble(s, s, 1.0, 1.0);
         default:
           break;
       }

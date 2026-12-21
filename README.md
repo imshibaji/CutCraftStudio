@@ -1,4 +1,4 @@
-# CutCraft Studio (v1.2.38+44)
+# CutCraft Studio (v1.2.39+45)
 
 একই **Flutter কোডবেস** দিয়ে **Android, iOS, Web, macOS, Windows, এবং Linux**-এ চালানোর উপযোগী একটি ক্রস-প্ল্যাটফর্ম ভিডিও এডিটর অ্যাপ। এতে রয়েছে **প্রো মাল্টি-ট্র্যাক টাইমলাইন** (ভিডিও ফ্রেম থাম্বনেইল স্ট্রিপ + অডিও ফ্রিকোয়েন্সি/ওয়েভফর্ম ট্র্যাক + ইউনিফাইড প্লেহেড), **নন-ডেস্ট্রাকটিভ এডিটিং** (Undo/Redo), এবং **240p → 4K** হার্ডওয়্যার এক্সপোর্ট ইঞ্জিন (Android **Jetpack Media3 1.9.2** + iOS **AVFoundation / VideoToolbox**)।
 
@@ -257,3 +257,7 @@ git push origin v1.2.0
 
 ### v1.2.38+44 (2026-12-22)
 - **Migrated Web Audio Mixing to `dart:js_interop`**: Replaced deprecated `dart:js_util` (flagged with `uri_does_not_exist` on Flutter 3.47+) in `lib/services/web_compositor_web.dart` with typed `dart:js_interop` `extension type` bindings for `AudioContext`, `GainNode`, `AudioParam`, and `MediaStreamDestination`, and removed the unnecessary non-null assertion warning.
+
+### v1.2.39+45 (2026-12-22)
+- **Fixed `dart:js_interop` Cast Syntax Error (`web_compositor_web.dart:316`)**: Parenthesized `(stream as JSAny) as _JSMediaStream` to resolve `unexpected_token` and `undefined_method: addTrack` errors so `flutter analyze` exits with code 0.
+- **Zero-Warning Cleanup**: Removed unused `_showAddOverlayTrackSheet` in `lib/screens/editor_screen.dart`, replaced deprecated `Matrix4.translate`/`scale` with `translateByDouble`/`scaleByDouble`, added `const` in `lib/widgets/export_sheet.dart`, and removed the failing `include: package:flutter_lints/flutter_lints.yaml` reference from `analysis_options.yaml`.

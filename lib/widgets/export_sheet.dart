@@ -466,8 +466,8 @@ class _ExportCompletedView extends StatelessWidget {
                     }
                   }
                 },
-                icon: Icon(kIsWeb ? Icons.download_rounded : Icons.folder_open_rounded),
-                label: Text(kIsWeb ? 'Download' : 'Open / Share'),
+                icon: const Icon(kIsWeb ? Icons.download_rounded : Icons.folder_open_rounded),
+                label: const Text(kIsWeb ? 'Download' : 'Open / Share'),
               ),
             ),
             const SizedBox(width: 10),

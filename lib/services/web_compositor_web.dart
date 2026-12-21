@@ -313,7 +313,7 @@ Future<WebCompositeResult> renderCompositeVideoImpl({
     for (final entry in bgAudios.entries) {
       bgGains[entry.key] = connectElement(entry.value);
     }
-    final targetStream = stream as JSAny as _JSMediaStream;
+    final targetStream = (stream as JSAny) as _JSMediaStream;
     final audioTracks = dest.stream.getAudioTracks().toDart;
     for (final track in audioTracks) {
       targetStream.addTrack(track);

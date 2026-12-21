@@ -1,4 +1,4 @@
-# Developer Guide — CutCraft Studio (v1.2.38+44)
+# Developer Guide — CutCraft Studio (v1.2.39+45)
 
 এই ডকুমেন্টে **CutCraft Studio**-এর মাল্টি-প্ল্যাটফর্ম আর্কিটেকচার, ভিডিও ফ্রেম থাম্বনেইল ও অডিও ওয়েভফর্ম/ফ্রিকোয়েন্সি পাইপলাইন, এ পর্যন্ত করা সব বাগ ফিক্স, প্ল্যাটফর্ম চ্যানেল কন্ট্রাক্ট এবং **GitHub Actions CI/CD** পাবলিশিং গাইড নথিভুক্ত করা হয়েছে।
 
@@ -6,7 +6,7 @@
 
 ```text
 Flutter UI (lib/) — Single Codebase (Mobile, Desktop & Web)
- ├── config/app_meta.dart                    # Version (1.2.38+44) & channel names
+ ├── config/app_meta.dart                    # Version (1.2.39+45) & channel names
  ├── models/                                 # Timeline, ExportPreset (240p–4K), Capabilities
  ├── controllers/editor_controller.dart      # State, Undo/Redo, thumbnails & waveform loading
  ├── services/
@@ -221,3 +221,7 @@ Flutter UI (lib/) — Single Codebase (Mobile, Desktop & Web)
 
 ### v1.2.38+44 (2026-12-22)
 - **Migrated Web Audio Mixing to `dart:js_interop`**: Replaced deprecated `dart:js_util` (flagged with `uri_does_not_exist` on Flutter 3.47+) in `lib/services/web_compositor_web.dart` with typed `dart:js_interop` `extension type` bindings for `AudioContext`, `GainNode`, `AudioParam`, and `MediaStreamDestination`, and removed the unnecessary non-null assertion warning.
+
+### v1.2.39+45 (2026-12-22)
+- **Fixed `dart:js_interop` Cast Syntax Error (`web_compositor_web.dart:316`)**: Parenthesized `(stream as JSAny) as _JSMediaStream` to resolve `unexpected_token` and `undefined_method: addTrack` errors so `flutter analyze` exits with code 0.
+- **Zero-Warning Cleanup**: Removed unused `_showAddOverlayTrackSheet` in `lib/screens/editor_screen.dart`, replaced deprecated `Matrix4.translate`/`scale` with `translateByDouble`/`scaleByDouble`, added `const` in `lib/widgets/export_sheet.dart`, and removed the failing `include: package:flutter_lints/flutter_lints.yaml` reference from `analysis_options.yaml`.

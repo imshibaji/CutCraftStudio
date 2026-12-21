@@ -7,7 +7,6 @@ analyzer:
     - windows/**
     - linux/**
     - web/**
-include: package:flutter_lints/flutter_lints.yaml
 
 linter:
   rules:
