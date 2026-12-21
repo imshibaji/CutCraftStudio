@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'dart:html' as html;
 import 'dart:math' as math;
 import 'dart:typed_data';
-import 'dart:js_util' as js_util;
+import 'dart:js_interop';
 
 import '../models/export_preset.dart';
 import '../models/timeline_models.dart';
@@ -196,10 +196,43 @@ double _resolveOverlayAudioGain(OverlayTrackItem item, VideoProject project, int
 }
 
 
-void _setGain(Object? gainParam, double value) {
+
+@JS('AudioContext')
+extension type _JSAudioContext._(JSObject _) implements JSObject {
+  external factory _JSAudioContext();
+  external JSPromise<JSAny?> resume();
+  external JSPromise<JSAny?> close();
+  external _JSMediaStreamDestination createMediaStreamDestination();
+  external _JSAudioNode createMediaElementSource(JSAny mediaElement);
+  external _JSGainNode createGain();
+}
+
+extension type _JSAudioNode._(JSObject _) implements JSObject {
+  external _JSAudioNode connect(JSObject destination);
+}
+
+extension type _JSGainNode._(JSObject _) implements _JSAudioNode {
+  external _JSAudioParam get gain;
+}
+
+extension type _JSAudioParam._(JSObject _) implements JSObject {
+  external double get value;
+  external set value(double v);
+}
+
+extension type _JSMediaStream._(JSObject _) implements JSObject {
+  external JSArray<JSObject> getAudioTracks();
+  external void addTrack(JSObject track);
+}
+
+extension type _JSMediaStreamDestination._(JSObject _) implements JSObject {
+  external _JSMediaStream get stream;
+}
+
+void _setGain(_JSAudioParam? gainParam, double value) {
   if (gainParam == null) return;
   try {
-    js_util.setProperty(gainParam, 'value', value);
+    gainParam.value = value;
   } catch (_) {}
 }
 
@@ -250,58 +283,40 @@ Future<WebCompositeResult> renderCompositeVideoImpl({
 
   // 2. Build unified Video + Mixed Audio MediaStream via Web Audio API!
   final stream = canvas.captureStream(targetFps);
-  Object? audioCtx;
-  final mainGains = <String, Object>{};
-  final ovGains = <String, Object>{};
-  final bgGains = <String, Object>{};
+  _JSAudioContext? audioCtx;
+  final mainGains = <String, _JSAudioParam>{};
+  final ovGains = <String, _JSAudioParam>{};
+  final bgGains = <String, _JSAudioParam>{};
 
   try {
-    final ctor = js_util.getProperty<Object?>(html.window, 'AudioContext') ??
-        js_util.getProperty<Object?>(html.window, 'webkitAudioContext');
-    if (ctor != null) {
-      audioCtx = js_util.callConstructor<Object>(ctor, const []);
-      final resumePromise = js_util.callMethod<Object?>(audioCtx, 'resume', const []);
-      if (resumePromise != null) {
-        await js_util.promiseToFuture<void>(resumePromise);
-      }
-      final dest = js_util.callMethod<Object>(
-        audioCtx,
-        'createMediaStreamDestination',
-        const [],
-      );
+    final ac = _JSAudioContext();
+    audioCtx = ac;
+    await ac.resume().toDart;
+    final dest = ac.createMediaStreamDestination();
 
-      Object connectElement(html.MediaElement element) {
-        final srcNode = js_util.callMethod<Object>(
-          audioCtx!,
-          'createMediaElementSource',
-          [element],
-        );
-        final gainNode = js_util.callMethod<Object>(
-          audioCtx!,
-          'createGain',
-          const [],
-        );
-        final gainParam = js_util.getProperty<Object>(gainNode, 'gain');
-        js_util.setProperty(gainParam, 'value', 0.0);
-        js_util.callMethod<Object?>(srcNode, 'connect', [gainNode]);
-        js_util.callMethod<Object?>(gainNode, 'connect', [dest]);
-        return gainParam;
-      }
+    _JSAudioParam connectElement(html.MediaElement element) {
+      final srcNode = ac.createMediaElementSource(element as JSAny);
+      final gainNode = ac.createGain();
+      final gainParam = gainNode.gain;
+      gainParam.value = 0.0;
+      srcNode.connect(gainNode);
+      gainNode.connect(dest);
+      return gainParam;
+    }
 
-      for (final entry in mainVideos.entries) {
-        mainGains[entry.key] = connectElement(entry.value);
-      }
-      for (final entry in ovVideos.entries) {
-        ovGains[entry.key] = connectElement(entry.value);
-      }
-      for (final entry in bgAudios.entries) {
-        bgGains[entry.key] = connectElement(entry.value);
-      }
-      final destStream = js_util.getProperty<html.MediaStream?>(dest, 'stream');
-      final audioTracks = destStream?.getAudioTracks() ?? [];
-      for (final track in audioTracks) {
-        stream.addTrack(track);
-      }
+    for (final entry in mainVideos.entries) {
+      mainGains[entry.key] = connectElement(entry.value);
+    }
+    for (final entry in ovVideos.entries) {
+      ovGains[entry.key] = connectElement(entry.value);
+    }
+    for (final entry in bgAudios.entries) {
+      bgGains[entry.key] = connectElement(entry.value);
+    }
+    final targetStream = stream as JSAny as _JSMediaStream;
+    final audioTracks = dest.stream.getAudioTracks().toDart;
+    for (final track in audioTracks) {
+      targetStream.addTrack(track);
     }
   } catch (_) {
     // Proceed with video-only if browser blocks Web Audio in this context
@@ -385,8 +400,7 @@ Future<WebCompositeResult> renderCompositeVideoImpl({
       } catch (_) {}
       if (audioCtx != null) {
         try {
-          final p = js_util.callMethod<Object?>(audioCtx, 'close', const []);
-          if (p != null) await js_util.promiseToFuture<void>(p);
+          await audioCtx.close().toDart;
         } catch (_) {}
       }
       return const WebCompositeResult(
@@ -559,8 +573,7 @@ Future<WebCompositeResult> renderCompositeVideoImpl({
   await stopCompleter.future.timeout(const Duration(seconds: 4), onTimeout: () {});
   if (audioCtx != null) {
     try {
-      final p = js_util.callMethod<Object?>(audioCtx, 'close', const []);
-      if (p != null) await js_util.promiseToFuture<void>(p);
+      await audioCtx.close().toDart;
     } catch (_) {}
   }
   onProgress(1.0);

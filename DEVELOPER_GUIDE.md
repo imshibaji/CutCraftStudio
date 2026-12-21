@@ -1,4 +1,4 @@
-# Developer Guide — CutCraft Studio (v1.2.37+43)
+# Developer Guide — CutCraft Studio (v1.2.38+44)
 
 এই ডকুমেন্টে **CutCraft Studio**-এর মাল্টি-প্ল্যাটফর্ম আর্কিটেকচার, ভিডিও ফ্রেম থাম্বনেইল ও অডিও ওয়েভফর্ম/ফ্রিকোয়েন্সি পাইপলাইন, এ পর্যন্ত করা সব বাগ ফিক্স, প্ল্যাটফর্ম চ্যানেল কন্ট্রাক্ট এবং **GitHub Actions CI/CD** পাবলিশিং গাইড নথিভুক্ত করা হয়েছে।
 
@@ -6,7 +6,7 @@
 
 ```text
 Flutter UI (lib/) — Single Codebase (Mobile, Desktop & Web)
- ├── config/app_meta.dart                    # Version (1.2.37+43) & channel names
+ ├── config/app_meta.dart                    # Version (1.2.38+44) & channel names
  ├── models/                                 # Timeline, ExportPreset (240p–4K), Capabilities
  ├── controllers/editor_controller.dart      # State, Undo/Redo, thumbnails & waveform loading
  ├── services/
@@ -218,3 +218,6 @@ Flutter UI (lib/) — Single Codebase (Mobile, Desktop & Web)
 ### v1.2.37+43 (2026-12-22)
 - **Fixed `flutter analyze` Error (`uri_does_not_exist: dart:web_audio`)**: Replaced `dart:web_audio` in `lib/services/web_compositor_web.dart` with cross-version `dart:js_util` Web Audio API interop (`AudioContext` / `webkitAudioContext`, `createMediaElementSource`, `createGain`, `createMediaStreamDestination`), preserving full multi-track audio mixing while passing `flutter analyze` on all CI runners.
 - **Cleaned Unused Import**: Removed unused `export_delivery_service.dart` import from `lib/controllers/editor_controller.dart`.
+
+### v1.2.38+44 (2026-12-22)
+- **Migrated Web Audio Mixing to `dart:js_interop`**: Replaced deprecated `dart:js_util` (flagged with `uri_does_not_exist` on Flutter 3.47+) in `lib/services/web_compositor_web.dart` with typed `dart:js_interop` `extension type` bindings for `AudioContext`, `GainNode`, `AudioParam`, and `MediaStreamDestination`, and removed the unnecessary non-null assertion warning.
