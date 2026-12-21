@@ -1,4 +1,4 @@
-# CutCraft Studio (v1.2.45+51)
+# CutCraft Studio (v1.2.48+54)
 
 একই **Flutter কোডবেস** দিয়ে **Android, iOS, Web, macOS, Windows, এবং Linux**-এ চালানোর উপযোগী একটি ক্রস-প্ল্যাটফর্ম ভিডিও এডিটর অ্যাপ। এতে রয়েছে **প্রো মাল্টি-ট্র্যাক টাইমলাইন** (ভিডিও ফ্রেম থাম্বনেইল স্ট্রিপ + অডিও ফ্রিকোয়েন্সি/ওয়েভফর্ম ট্র্যাক + ইউনিফাইড প্লেহেড), **নন-ডেস্ট্রাকটিভ এডিটিং** (Undo/Redo), এবং **240p → 4K** হার্ডওয়্যার এক্সপোর্ট ইঞ্জিন (Android **Jetpack Media3 1.9.2** + iOS **AVFoundation / VideoToolbox**)।
 
@@ -288,3 +288,14 @@ git push origin v1.2.0
 - **Background Export / Render WakeLock**: Added `WAKE_LOCK` & `FOREGROUND_SERVICE` in `AndroidManifest.xml`, partial `PowerManager.WakeLock` around Media3 `Transformer` exports in `VideoEnginePlugin.kt`, **Run in Background** button in `ExportSheet`, and a live background progress banner in `EditorScreen`.
 - **Zero-Latency Scrub Frame Preview**: While dragging the timeline cursor, `_seekTo` now displays the exact nearest filmstrip frame instantly on the main preview canvas (`Image.memory` with `gaplessPlayback: true`) while decoding the full-res frame underneath.
 - **Visible Horizontal Scrollbar on Transitions Bar**: Wrapped the `Drag Transition:` palette in `timeline_strip.dart` inside a dedicated `_TransitionPaletteBar` with `Scrollbar(thumbVisibility: true, trackVisibility: true)` so all transition effects are clearly scrollable on mobile.
+
+### v1.2.46+52 (2026-12-22)
+- **Fixed Mobile Timeline Vertical & Horizontal Scrolling**:
+  - Wrapped the multi-track timeline container in `EditorScreen` inside `Expanded` + visible vertical `Scrollbar(thumbVisibility: true, trackVisibility: true)` with `AlwaysScrollableScrollPhysics()` and a dedicated `ScrollController`.
+  - Moved `onHorizontalDragUpdate` scrub-dragging in `TimelineStrip` exclusively onto the **28px Time Ruler** so swiping across clips/tracks scrolls smoothly left-to-right and up-and-down across expanded timelines while tapping or dragging the ruler still scrubs frame-by-frame.
+
+### v1.2.47+53 (2026-12-22)
+- **Short Launcher Display Name (`CutCraft`) Across All Platforms**: Updated app icon / launcher / window title to **`CutCraft`** in `AndroidManifest.xml`, `web/manifest.json`, `web/index.html`, `lib/config/app_meta.dart`, and CI scaffolding patches for **iOS** (`CFBundleDisplayName`), **macOS** (`PRODUCT_NAME`), **Windows** (`main.cpp`), and **Linux** (`my_application.cc`).
+
+### v1.2.48+54 (2026-12-22)
+- **Fixed Infinite Web Loading Spinner (`web/index.html`)**: Added a `flutter-first-frame` listener + `MutationObserver` (`flutter-view, flt-glass-pane`) to automatically remove `#loading-indicator` (`z-index: 9999`) the instant Flutter renders its first frame.

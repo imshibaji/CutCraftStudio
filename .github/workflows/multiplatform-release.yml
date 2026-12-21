@@ -144,6 +144,10 @@ jobs:
           if [ ! -f ios/Runner.xcodeproj/project.pbxproj ]; then
             flutter create --platforms=ios --org com.shibaji.cutcraft .
           fi
+          if [ -f ios/Runner/Info.plist ]; then
+            /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName CutCraft" ios/Runner/Info.plist || true
+            /usr/libexec/PlistBuddy -c "Set :CFBundleName CutCraft" ios/Runner/Info.plist || true
+          fi
           if [ -f ios/Runner/VideoEnginePlugin.swift ] && ! grep -q "VideoEnginePlugin.swift" ios/Runner.xcodeproj/project.pbxproj; then
             ruby -r xcodeproj -e '
               proj = Xcodeproj::Project.open("ios/Runner.xcodeproj")
@@ -185,6 +189,9 @@ jobs:
           if [ ! -d macos ]; then
             flutter create --platforms=macos --org com.shibaji.cutcraft .
           fi
+          if [ -f macos/Runner/Configs/AppInfo.xcconfig ]; then
+            sed -i '' 's/^PRODUCT_NAME = .*/PRODUCT_NAME = CutCraft/' macos/Runner/Configs/AppInfo.xcconfig || true
+          fi
           ICON_DIR="macos/Runner/Assets.xcassets/AppIcon.appiconset"
           mkdir -p "$ICON_DIR"
           for px in 16 32 64 128 256 512 1024; do
@@ -220,6 +227,9 @@ jobs:
           if [ ! -d windows ]; then
             flutter create --platforms=windows --org com.shibaji.cutcraft .
           fi
+          if [ -f windows/runner/main.cpp ]; then
+            sed -i 's/L"cutcraft_video_editor"/L"CutCraft"/g' windows/runner/main.cpp || true
+          fi
           if [ -f "assets/branding/cutcraft_app_icon.ico" ]; then
             mkdir -p windows/runner/resources
             cp assets/branding/cutcraft_app_icon.ico windows/runner/resources/app_icon.ico
@@ -253,6 +263,9 @@ jobs:
           flutter config --enable-linux-desktop
           if [ ! -d linux ]; then
             flutter create --platforms=linux --org com.shibaji.cutcraft .
+          fi
+          if [ -f linux/my_application.cc ]; then
+            sed -i 's/"cutcraft_video_editor"/"CutCraft"/g' linux/my_application.cc || true
           fi
       - run: flutter pub get
       - run: flutter build linux --release

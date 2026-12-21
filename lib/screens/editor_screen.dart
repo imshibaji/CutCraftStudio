@@ -33,6 +33,7 @@ class _EditorScreenState extends State<EditorScreen> {
   int? _pendingScrubSourceMs;
   Uint8List? _scrubPreviewFrame;
   Timer? _scrubResetTimer;
+  final ScrollController _timelineVerticalScrollCtrl = ScrollController();
   DateTime _lastGapSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
   final ScrollController _toolbarScrollCtrl = ScrollController();
   final Map<String, VideoPlayerController> _overlayVideoControllers = {};
@@ -431,6 +432,7 @@ class _EditorScreenState extends State<EditorScreen> {
         });
       }
       _scrubResetTimer?.cancel();
+    _timelineVerticalScrollCtrl.dispose();
       _scrubResetTimer = Timer(const Duration(milliseconds: 220), () {
         if (mounted && _scrubPreviewFrame != null) {
           setState(() => _scrubPreviewFrame = null);
@@ -2945,8 +2947,18 @@ class _EditorScreenState extends State<EditorScreen> {
                         const SizedBox(height: 8),
                         _buildAppliedFxStrip(editor),
                         Expanded(
-                          child: SingleChildScrollView(
-                            child: timeline,
+                          child: Scrollbar(
+                            controller: _timelineVerticalScrollCtrl,
+                            thumbVisibility: true,
+                            trackVisibility: true,
+                            thickness: 5,
+                            radius: const Radius.circular(4),
+                            child: SingleChildScrollView(
+                              controller: _timelineVerticalScrollCtrl,
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              padding: const EdgeInsets.only(right: 6, bottom: 12),
+                              child: timeline,
+                            ),
                           ),
                         ),
                         SizedBox(
@@ -2981,11 +2993,20 @@ class _EditorScreenState extends State<EditorScreen> {
                 _buildPlaybackBar(editor),
                 _buildToolbar(editor),
                 _buildAppliedFxStrip(editor),
-                Flexible(
+                Expanded(
                   flex: 4,
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: timeline,
+                  child: Scrollbar(
+                    controller: _timelineVerticalScrollCtrl,
+                    thumbVisibility: true,
+                    trackVisibility: true,
+                    thickness: 5,
+                    radius: const Radius.circular(4),
+                    child: SingleChildScrollView(
+                      controller: _timelineVerticalScrollCtrl,
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.only(right: 4, bottom: 16),
+                      child: timeline,
+                    ),
                   ),
                 ),
               ],

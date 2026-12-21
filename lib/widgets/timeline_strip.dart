@@ -416,17 +416,14 @@ class TimelineStrip extends StatelessWidget {
 
                     return SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
-                      physics: const ClampingScrollPhysics(),
+                      physics: const BouncingScrollPhysics(
+                        parent: AlwaysScrollableScrollPhysics(),
+                      ),
                       child: SizedBox(
                         width: contentWidth,
                         child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
+                          behavior: HitTestBehavior.translucent,
                           onTapDown: (d) {
-                            final r = (d.localPosition.dx / contentWidth)
-                                .clamp(0.0, 1.0);
-                            onSeek((r * safeTotal).round());
-                          },
-                          onHorizontalDragUpdate: (d) {
                             final r = (d.localPosition.dx / contentWidth)
                                 .clamp(0.0, 1.0);
                             onSeek((r * safeTotal).round());
@@ -436,14 +433,27 @@ class TimelineStrip extends StatelessWidget {
                               Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  // 1. Dynamic Time Ruler
-                                  SizedBox(
-                                    height: 18,
-                                    child: CustomPaint(
-                                      painter: _TimeRulerPainter(
-                                        totalDurationMs: safeTotal,
-                                        zoom: timelineZoom,
-                                        labelFormatter: _formatShortSec,
+                                  // 1. Dynamic Time Ruler (drag here to scrub frame-by-frame!)
+                                  GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onTapDown: (d) {
+                                      final r = (d.localPosition.dx / contentWidth)
+                                          .clamp(0.0, 1.0);
+                                      onSeek((r * safeTotal).round());
+                                    },
+                                    onHorizontalDragUpdate: (d) {
+                                      final r = (d.localPosition.dx / contentWidth)
+                                          .clamp(0.0, 1.0);
+                                      onSeek((r * safeTotal).round());
+                                    },
+                                    child: SizedBox(
+                                      height: 28,
+                                      child: CustomPaint(
+                                        painter: _TimeRulerPainter(
+                                          totalDurationMs: safeTotal,
+                                          zoom: timelineZoom,
+                                          labelFormatter: _formatShortSec,
+                                        ),
                                       ),
                                     ),
                                   ),

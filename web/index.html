@@ -7,10 +7,10 @@
   <meta name="description" content="CutCraft Studio - Cross-platform mobile, desktop, and web video editor.">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="CutCraft Studio">
+  <meta name="apple-mobile-web-app-title" content="CutCraft">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
   <link rel="icon" type="image/png" href="favicon.png">
-  <title>CutCraft Studio</title>
+  <title>CutCraft</title>
   <link rel="manifest" href="manifest.json">
   <style>
     html, body {
@@ -50,6 +50,24 @@
     <div class="spinner"></div>
     <div style="font-size: 15px; font-weight: 600; letter-spacing: 0.3px;">Loading CutCraft Studio…</div>
   </div>
+  <script>
+    (function () {
+      function hideLoader() {
+        var el = document.getElementById('loading-indicator');
+        if (el && el.parentNode) {
+          el.parentNode.removeChild(el);
+        }
+      }
+      window.addEventListener('flutter-first-frame', hideLoader, { once: true });
+      var observer = new MutationObserver(function () {
+        if (document.querySelector('flutter-view, flt-glass-pane')) {
+          hideLoader();
+          observer.disconnect();
+        }
+      });
+      observer.observe(document.documentElement, { childList: true, subtree: true });
+    })();
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

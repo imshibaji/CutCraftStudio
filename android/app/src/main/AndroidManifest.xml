@@ -10,7 +10,7 @@
         android:maxSdkVersion="29" />
 
     <application
-        android:label="CutCraft Studio"
+        android:label="CutCraft"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
