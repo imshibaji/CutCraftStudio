@@ -1,4 +1,4 @@
-# CutCraft Studio (v1.2.43+49)
+# CutCraft Studio (v1.2.44+50)
 
 একই **Flutter কোডবেস** দিয়ে **Android, iOS, Web, macOS, Windows, এবং Linux**-এ চালানোর উপযোগী একটি ক্রস-প্ল্যাটফর্ম ভিডিও এডিটর অ্যাপ। এতে রয়েছে **প্রো মাল্টি-ট্র্যাক টাইমলাইন** (ভিডিও ফ্রেম থাম্বনেইল স্ট্রিপ + অডিও ফ্রিকোয়েন্সি/ওয়েভফর্ম ট্র্যাক + ইউনিফাইড প্লেহেড), **নন-ডেস্ট্রাকটিভ এডিটিং** (Undo/Redo), এবং **240p → 4K** হার্ডওয়্যার এক্সপোর্ট ইঞ্জিন (Android **Jetpack Media3 1.9.2** + iOS **AVFoundation / VideoToolbox**)।
 
@@ -276,3 +276,9 @@ git push origin v1.2.0
 ### v1.2.43+49 (2026-12-22)
 - **Fixed GitHub Pages Black/Blank Screen & Re-Enabled Live Web Deploy**: Restored `deploy_web_pages` in `.github/workflows/multiplatform-release.yml` with automatic `<base href="/<repo-name>/">` rewriting (`build/web-pages/index.html`), `.nojekyll`, and `404.html` SPA fallback (while keeping root `/` in `cutcraft-web.zip`).
 - **Branded Web Loading Screen (`web/index.html`)**: Added favicon/apple-touch-icon links and a cyan spinner loading indicator so users never see an empty dark screen while Flutter Web initializes.
+
+### v1.2.44+50 (2026-12-22)
+- **Mobile SafeArea & Pinned Editor Toolbar**: Wrapped mobile editor controls inside `SafeArea(top: false, bottom: true)` and moved `_buildToolbar` **above** the timeline so editor tools are never hidden behind Android/iOS Back, Home, or Recents buttons.
+- **Multi-Track Timeline Optimization**: Placed `TimelineStrip` inside a vertically scrollable `Flexible` (mobile) / `Expanded` (desktop) container so adding many `T2+`/`A1+` tracks scrolls cleanly without pushing tools off-screen or overflowing.
+- **Live Frame-by-Frame Scrubbing Preview**: Added coalesced `_pumpScrubSeek` in `_EditorScreenState._seekTo` so dragging the playhead renders the latest video frame smoothly in real time alongside all active overlays.
+- **Desktop File Loading Fix (`MediaPickerService` + `audio_picker_io.dart`)**: Replaced desktop-unsupported `ImagePicker` / stub audio picker calls with native OS file dialogs (`osascript` on macOS, PowerShell `OpenFileDialog` on Windows, `zenity`/`kdialog` on Linux) for Video, Image, and Audio loading across all desktop platforms.

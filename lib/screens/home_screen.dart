@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../config/app_meta.dart';
 import '../controllers/editor_controller.dart';
 import '../models/timeline_models.dart';
 import '../services/auto_update_service.dart';
+import '../services/media_picker_service.dart';
 import '../theme/editor_theme.dart';
 import 'editor_screen.dart';
 
@@ -17,7 +17,6 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  final ImagePicker _picker = ImagePicker();
   bool _isPicking = false;
   UpdateInfo? _availableUpdate;
   bool _checkingUpdate = false;
@@ -141,7 +140,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_isPicking) return;
     setState(() => _isPicking = true);
     try {
-      final XFile? file = await _picker.pickVideo(source: ImageSource.gallery);
+      final PickedMediaFile? file = await MediaPickerService.pickVideoFile();
       if (file == null || !mounted) return;
       final controller = context.read<EditorController>();
       await controller.createProjectFromVideo(file.path, name: file.name);

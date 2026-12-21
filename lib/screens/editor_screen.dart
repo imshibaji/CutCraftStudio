@@ -1,4 +1,5 @@
 import '../services/audio_picker_service.dart';
+import '../services/media_picker_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -26,6 +27,8 @@ class _EditorScreenState extends State<EditorScreen> {
   int _playingClipIndex = 0;
   int? _selectedTargetTrack;
   bool _isSkippingGap = false;
+  bool _isScrubSeeking = false;
+  int? _pendingScrubSourceMs;
   DateTime _lastGapSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
   final ScrollController _toolbarScrollCtrl = ScrollController();
   final Map<String, VideoPlayerController> _overlayVideoControllers = {};
@@ -392,6 +395,21 @@ class _EditorScreenState extends State<EditorScreen> {
     }
   }
 
+  void _pumpScrubSeek(VideoPlayerController vc) {
+    if (_isScrubSeeking || _pendingScrubSourceMs == null) return;
+    final nextMs = _pendingScrubSourceMs!;
+    _pendingScrubSourceMs = null;
+    _isScrubSeeking = true;
+    _isSkippingGap = true;
+    vc.seekTo(Duration(milliseconds: nextMs)).whenComplete(() {
+      _isScrubSeeking = false;
+      _isSkippingGap = false;
+      if (mounted && _pendingScrubSourceMs != null && identical(_videoController, vc)) {
+        _pumpScrubSeek(vc);
+      }
+    });
+  }
+
   void _seekTo(EditorController editor, int ms) {
     final project = editor.currentProject;
     if (project == null || project.clips.isEmpty) return;
@@ -404,10 +422,8 @@ class _EditorScreenState extends State<EditorScreen> {
       _playingClipIndex = mapped.index;
       if (vc != null && _isVideoReady) {
         _syncControllerToClip(vc, mapped.clip, project: project, playheadMs: clamped);
-        _isSkippingGap = true;
-        vc.seekTo(Duration(milliseconds: mapped.sourceMs)).whenComplete(() {
-          _isSkippingGap = false;
-        });
+        _pendingScrubSourceMs = mapped.sourceMs;
+        _pumpScrubSeek(vc);
       }
     }
     _syncOverlayPlayback(editor, forceSeek: true);
@@ -1623,9 +1639,7 @@ class _EditorScreenState extends State<EditorScreen> {
                             label: const Text('Import Video'),
                             onPressed: () async {
                               try {
-                                final picked = await ImagePicker().pickVideo(
-                                  source: ImageSource.gallery,
-                                );
+                                final picked = await MediaPickerService.pickVideoFile();
                                 if (picked != null) {
                                   ctrl.addMediaLibraryItem(
                                     name: picked.name,
@@ -1641,12 +1655,12 @@ class _EditorScreenState extends State<EditorScreen> {
                             label: const Text('Import Image'),
                             onPressed: () async {
                               try {
-                                final picked = await ImagePicker().pickImage(
-                                  source: ImageSource.gallery,
-                                );
+                                final picked = await MediaPickerService.pickImageFile();
                                 if (picked != null) {
-                                  final bytes = await picked.readAsBytes();
-                                  ctrl.cacheMediaImageBytes(picked.path, bytes);
+                                  final bytes = picked.bytes;
+                                  if (bytes != null) {
+                                    ctrl.cacheMediaImageBytes(picked.path, bytes);
+                                  }
                                   ctrl.addMediaLibraryItem(
                                     name: picked.name,
                                     type: OverlayTrackType.image,
@@ -2860,8 +2874,11 @@ class _EditorScreenState extends State<EditorScreen> {
                         ),
                         const SizedBox(height: 8),
                         _buildAppliedFxStrip(editor),
-                        timeline,
-                        const Spacer(),
+                        Expanded(
+                          child: SingleChildScrollView(
+                            child: timeline,
+                          ),
+                        ),
                         SizedBox(
                           width: double.infinity,
                           child: ElevatedButton.icon(
@@ -2878,16 +2895,29 @@ class _EditorScreenState extends State<EditorScreen> {
             );
           }
 
-          return Column(
-            children: [
-              Expanded(
-                child: _buildPreviewCanvas(editor, project, aspectRatio),
-              ),
-              _buildPlaybackBar(editor),
-              _buildAppliedFxStrip(editor),
-              timeline,
-              _buildToolbar(editor),
-            ],
+          return SafeArea(
+            top: false,
+            left: true,
+            right: true,
+            bottom: true,
+            child: Column(
+              children: [
+                Expanded(
+                  flex: 5,
+                  child: _buildPreviewCanvas(editor, project, aspectRatio),
+                ),
+                _buildPlaybackBar(editor),
+                _buildToolbar(editor),
+                _buildAppliedFxStrip(editor),
+                Flexible(
+                  flex: 4,
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: timeline,
+                  ),
+                ),
+              ],
+            ),
           );
         },
       ),
