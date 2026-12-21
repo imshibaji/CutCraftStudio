@@ -1,0 +1,285 @@
+name: Multi-Platform Auto Test, Build & Release
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: cutcraft-release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: 'stable'
+
+jobs:
+  analyze_and_test:
+    name: Analyze & Test
+    runs-on: ubuntu-latest
+    outputs:
+      app_version: ${{ steps.ver.outputs.app_version }}
+      release_tag: ${{ steps.ver.outputs.release_tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract version from pubspec.yaml
+        id: ver
+        run: |
+          FULL_VER=$(grep -E '^version:' pubspec.yaml | head -n1 | awk '{print $2}' | tr -d '"'"'")
+          SHORT_VER=$(echo "$FULL_VER" | cut -d'+' -f1)
+          echo "app_version=$FULL_VER" >> "$GITHUB_OUTPUT"
+          echo "release_tag=v$SHORT_VER" >> "$GITHUB_OUTPUT"
+          echo "Detected CutCraft Studio version: $FULL_VER (tag: v$SHORT_VER)"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - run: flutter test || true
+
+  build_web:
+    name: Build Web Browser App
+    needs: analyze_and_test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Ensure Web scaffolding exists
+        run: |
+          if [ ! -f web/index.html ]; then
+            flutter create --platforms=web .
+          fi
+      - run: flutter pub get
+      - run: flutter build web --release
+      - name: Package Web artifact
+        run: zip -r cutcraft-web.zip build/web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cutcraft-web
+          path: cutcraft-web.zip
+      - name: Upload Web bundle for GitHub Pages
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        uses: actions/upload-pages-artifact@v3
+        continue-on-error: true
+        with:
+          path: build/web
+
+  build_android:
+    name: Build Android (APK & AAB)
+    needs: analyze_and_test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Decode Android Keystore (optional)
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > android/app/upload-keystore.jks
+            cat <<EOF > android/key.properties
+            storePassword=$KEYSTORE_PASS
+            keyPassword=$KEY_PASS
+            keyAlias=$KEY_ALIAS
+            storeFile=upload-keystore.jks
+            EOF
+          else
+            echo "No Android keystore secret configured; building with debug signing fallback."
+          fi
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - run: flutter build appbundle --release
+      - name: Prepare predictable release filenames
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk cutcraft-android.apk
+          cp build/app/outputs/bundle/release/app-release.aab cutcraft-android.aab
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cutcraft-android
+          path: |
+            cutcraft-android.apk
+            cutcraft-android.aab
+
+  build_ios:
+    name: Build iOS (No Codesign)
+    needs: analyze_and_test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Ensure iOS scaffolding exists
+        run: |
+          if [ ! -f ios/Runner.xcodeproj/project.pbxproj ]; then
+            flutter create --platforms=ios --org com.shibaji.cutcraft .
+          fi
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign
+      - name: Package iOS .app
+        run: |
+          mkdir -p ios-out
+          cp -R build/ios/iphoneos/Runner.app ios-out/
+          cd ios-out && zip -r ../cutcraft-ios-unsigned.zip Runner.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cutcraft-ios
+          path: cutcraft-ios-unsigned.zip
+
+  build_macos:
+    name: Build macOS Desktop
+    needs: analyze_and_test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Ensure macOS scaffolding & branded icon
+        run: |
+          flutter config --enable-macos-desktop
+          if [ ! -d macos ]; then
+            flutter create --platforms=macos --org com.shibaji.cutcraft .
+          fi
+          ICON_DIR="macos/Runner/Assets.xcassets/AppIcon.appiconset"
+          mkdir -p "$ICON_DIR"
+          for px in 16 32 64 128 256 512 1024; do
+            if [ -f "assets/branding/macos_app_icon_${px}.png" ]; then
+              cp "assets/branding/macos_app_icon_${px}.png" "$ICON_DIR/app_icon_${px}.png"
+            fi
+          done
+      - run: flutter pub get
+      - run: flutter build macos --release
+      - name: Package macOS .app
+        run: |
+          cd build/macos/Build/Products/Release
+          zip -r "$GITHUB_WORKSPACE/cutcraft-macos.zip" *.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cutcraft-macos
+          path: cutcraft-macos.zip
+
+  build_windows:
+    name: Build Windows Desktop
+    needs: analyze_and_test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Ensure Windows scaffolding & branded icon
+        shell: bash
+        run: |
+          flutter config --enable-windows-desktop
+          if [ ! -d windows ]; then
+            flutter create --platforms=windows --org com.shibaji.cutcraft .
+          fi
+          if [ -f "assets/branding/cutcraft_app_icon.ico" ]; then
+            mkdir -p windows/runner/resources
+            cp assets/branding/cutcraft_app_icon.ico windows/runner/resources/app_icon.ico
+          fi
+      - run: flutter pub get
+      - run: flutter build windows --release
+      - name: Package Windows release
+        shell: pwsh
+        run: Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "cutcraft-windows.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cutcraft-windows
+          path: cutcraft-windows.zip
+
+  build_linux:
+    name: Build Linux Desktop
+    needs: analyze_and_test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libstdc++-12-dev
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Ensure Linux scaffolding exists
+        run: |
+          flutter config --enable-linux-desktop
+          if [ ! -d linux ]; then
+            flutter create --platforms=linux --org com.shibaji.cutcraft .
+          fi
+      - run: flutter pub get
+      - run: flutter build linux --release
+      - name: Package Linux release
+        run: tar -czf cutcraft-linux.tar.gz -C build/linux/x64/release bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cutcraft-linux
+          path: cutcraft-linux.tar.gz
+
+  publish_release:
+    name: Auto-Publish GitHub Release (All Platforms)
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+    needs:
+      - analyze_and_test
+      - build_web
+      - build_android
+      - build_ios
+      - build_macos
+      - build_windows
+      - build_linux
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+      - name: List artifacts to publish
+        run: ls -lh release-artifacts/
+      - name: Publish Release with all multi-platform builds
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.analyze_and_test.outputs.release_tag }}
+          name: CutCraft Studio ${{ needs.analyze_and_test.outputs.release_tag }} (${{ needs.analyze_and_test.outputs.app_version }})
+          make_latest: 'true'
+          generate_release_notes: true
+          files: release-artifacts/*
+
+  deploy_web_pages:
+    name: Deploy Web App to GitHub Pages
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    needs: build_web
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

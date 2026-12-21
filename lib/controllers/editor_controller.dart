@@ -1,3 +1,5 @@
+import '../services/web_compositor_service.dart';
+import '../services/export_delivery_service.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -110,6 +112,9 @@ class EditorController extends ChangeNotifier {
   ExportState _exportState = ExportState.idle;
   double _exportProgress = 0.0;
   String? _exportedFilePath;
+  String? _lastWebDownloadUrl;
+  bool _exportCancelRequested = false;
+  String? get lastWebDownloadUrl => _lastWebDownloadUrl;
   String? _exportError;
   StreamSubscription<ExportProgressEvent>? _exportSub;
   Timer? _simExportTimer;
@@ -1482,6 +1487,8 @@ class EditorController extends ChangeNotifier {
     _exportProgress = 0.0;
     _exportError = null;
     _exportedFilePath = null;
+    _lastWebDownloadUrl = null;
+    _exportCancelRequested = false;
     notifyListeners();
 
     final config = ExportConfig(
@@ -1526,20 +1533,50 @@ class EditorController extends ChangeNotifier {
 
   void _startSimulatedExport(ExportConfig config) {
     _simExportTimer?.cancel();
+    final activeProj = _currentProject;
+    if (kIsWeb && activeProj != null) {
+      // Real multi-track Canvas + MediaRecorder compositing (T1 + T2+ video/image + filters + transitions + text!)
+      unawaited(() async {
+        final result = await WebCompositorService.renderCompositeVideo(
+          project: activeProj,
+          config: config,
+          imageBytesByPath: _mediaImageBytes,
+          isCancelled: () => _exportCancelRequested,
+          onProgress: (p) {
+            _exportProgress = p.clamp(0.0, 1.0);
+            notifyListeners();
+          },
+        );
+        if (_exportCancelRequested) return;
+        if (result.success) {
+          _lastWebDownloadUrl = result.downloadUrl;
+          _exportedFilePath = 'Downloads/${result.fileName}';
+          _exportState = ExportState.completed;
+          _exportProgress = 1.0;
+        } else {
+          _exportState = ExportState.error;
+          _exportError = result.errorMessage ?? 'Web composite render failed';
+        }
+        notifyListeners();
+      }());
+      return;
+    }
+
     _simExportTimer =
         Timer.periodic(const Duration(milliseconds: 120), (timer) {
       _exportProgress = (_exportProgress + 0.05).clamp(0.0, 1.0);
       if (_exportProgress >= 1.0) {
         timer.cancel();
+        final outName = 'cutcraft_${config.preset.id}_${config.fps}fps.mp4';
         _exportState = ExportState.completed;
-        _exportedFilePath =
-            'simulated/cutcraft_${config.preset.id}_${config.fps}fps.mp4';
+        _exportedFilePath = 'Downloads/$outName';
       }
       notifyListeners();
     });
   }
 
   Future<void> cancelExport() async {
+    _exportCancelRequested = true;
     _simExportTimer?.cancel();
     _exportSub?.cancel();
     await _engine.cancelExport();

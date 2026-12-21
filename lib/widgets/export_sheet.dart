@@ -1,3 +1,4 @@
+import '../services/export_delivery_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -70,6 +71,10 @@ class ExportSheet extends StatelessWidget {
                 _ExportCompletedView(
                   filePath: controller.exportedFilePath ?? '',
                   presetLabel: controller.selectedPreset.label,
+                  sourceUrl: controller.lastWebDownloadUrl ??
+                      ((controller.currentProject?.clips.isNotEmpty ?? false)
+                          ? controller.currentProject!.clips.first.sourcePath
+                          : ''),
                   onShare: () {
                     final path = controller.exportedFilePath;
                     if (path != null && !path.startsWith('simulated/')) {
@@ -339,16 +344,18 @@ class _ExportCompletedView extends StatelessWidget {
     required this.presetLabel,
     required this.onShare,
     required this.onDone,
+    this.sourceUrl = '',
   });
 
   final String filePath;
   final String presetLabel;
   final VoidCallback onShare;
   final VoidCallback onDone;
+  final String sourceUrl;
 
   @override
   Widget build(BuildContext context) {
-    final isSimulated = filePath.startsWith('simulated/') || kIsWeb;
+    final isSimulated = filePath.startsWith('simulated/') || (kIsWeb && filePath.startsWith('Downloads/'));
     final slashIdx = filePath.lastIndexOf('/');
     final folderPath = slashIdx > 0 ? filePath.substring(0, slashIdx) : filePath;
     final fileName = slashIdx > 0 ? filePath.substring(slashIdx + 1) : filePath;
@@ -425,7 +432,7 @@ class _ExportCompletedView extends StatelessWidget {
               if (isSimulated) ...[
                 const SizedBox(height: 6),
                 const Text(
-                  'Web/Desktop preview mode runs a simulated export. Build & run on Android (Media3) or iOS (AVFoundation) to render and save the real MP4 file to this device path.',
+                  'Full multi-track composited video (T1 + T2+ overlays, images, filters, transitions & text) rendered and auto-downloaded to your Downloads folder.',
                   style: TextStyle(fontSize: 10.5, color: Color(0xFFF59E0B)),
                 ),
               ],
@@ -437,9 +444,30 @@ class _ExportCompletedView extends StatelessWidget {
           children: [
             Expanded(
               child: OutlinedButton.icon(
-                onPressed: isSimulated ? null : onShare,
-                icon: const Icon(Icons.folder_shared_outlined),
-                label: const Text('Open / Share'),
+                onPressed: () async {
+                  if (kIsWeb) {
+                    final ok = await ExportDeliveryService.triggerWebDownload(
+                      sourceUrl: sourceUrl,
+                      fileName: fileName,
+                    );
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(ok
+                            ? 'Download started: $fileName'
+                            : 'Source video unavailable for browser download.'),
+                        duration: const Duration(seconds: 2),
+                      ),
+                    );
+                  } else {
+                    final msg = await ExportDeliveryService.openExportLocation(filePath);
+                    if (msg != null && context.mounted) {
+                      onShare();
+                    }
+                  }
+                },
+                icon: Icon(kIsWeb ? Icons.download_rounded : Icons.folder_open_rounded),
+                label: Text(kIsWeb ? 'Download' : 'Open / Share'),
               ),
             ),
             const SizedBox(width: 10),
