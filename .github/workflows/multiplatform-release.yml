@@ -84,7 +84,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
       - uses: subosito/flutter-action@v2
         with:
           channel: ${{ env.FLUTTER_VERSION }}
@@ -106,10 +106,11 @@ jobs:
       - run: flutter pub get
       - run: flutter build apk --release
       - run: flutter build appbundle --release
-      - name: Prepare predictable release filenames
+      - name: Prepare & verify predictable release filenames
         run: |
           cp build/app/outputs/flutter-apk/app-release.apk cutcraft-android.apk
           cp build/app/outputs/bundle/release/app-release.aab cutcraft-android.aab
+          ls -lh cutcraft-android.apk cutcraft-android.aab
       - uses: actions/upload-artifact@v4
         with:
           name: cutcraft-android
@@ -252,8 +253,12 @@ jobs:
           path: cutcraft-linux.tar.gz
 
   publish_release:
-    name: Auto-Publish GitHub Release (All Platforms)
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+    name: Auto-Publish GitHub Release (Successful Platforms)
+    if: |
+      always() &&
+      needs.analyze_and_test.result == 'success' &&
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
     needs:
       - analyze_and_test
       - build_web
@@ -264,24 +269,77 @@ jobs:
       - build_linux
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - name: Download all successful build artifacts
+        uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           path: release-artifacts
           merge-multiple: true
-      - name: List artifacts to publish
-        run: ls -lh release-artifacts/
-      - name: Publish Release with all multi-platform builds
+      - name: Build release summary & check available packages
+        id: check
+        env:
+          RES_WEB: ${{ needs.build_web.result }}
+          RES_ANDROID: ${{ needs.build_android.result }}
+          RES_IOS: ${{ needs.build_ios.result }}
+          RES_MACOS: ${{ needs.build_macos.result }}
+          RES_WINDOWS: ${{ needs.build_windows.result }}
+          RES_LINUX: ${{ needs.build_linux.result }}
+        run: |
+          mkdir -p release-artifacts
+          rm -rf release-artifacts/github-pages release-artifacts/*.tar
+          COUNT=$(find release-artifacts -maxdepth 1 -type f | wc -l | tr -d ' ')
+          echo "artifact_count=$COUNT" >> "$GITHUB_OUTPUT"
+
+          icon() {
+            if [ "$1" = "success" ]; then echo "✅ Built & Included"; else echo "⚠️ Skipped ($1)"; fi
+          }
+
+          {
+            echo "## CutCraft Studio Build Summary"
+            echo ""
+            echo "| Platform | Status |"
+            echo "| --- | --- |"
+            echo "| Web Browser | $(icon "$RES_WEB") |"
+            echo "| Android (APK & AAB) | $(icon "$RES_ANDROID") |"
+            echo "| iOS (Unsigned .app) | $(icon "$RES_IOS") |"
+            echo "| macOS Desktop | $(icon "$RES_MACOS") |"
+            echo "| Windows Desktop | $(icon "$RES_WINDOWS") |"
+            echo "| Linux Desktop | $(icon "$RES_LINUX") |"
+            echo ""
+            echo "### Included Release Files"
+            if [ "$COUNT" -gt 0 ]; then
+              ls -lh release-artifacts/ | tail -n +2 | awk '{print "- `" $9 "` (" $5 ")"}'
+            else
+              echo "- None (no platform builds succeeded in this run)"
+            fi
+          } > release_body.md
+
+          cat release_body.md >> "$GITHUB_STEP_SUMMARY"
+          cat release_body.md
+      - name: Publish Release with all successful builds
+        if: steps.check.outputs.artifact_count != '0'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.analyze_and_test.outputs.release_tag }}
           name: CutCraft Studio ${{ needs.analyze_and_test.outputs.release_tag }} (${{ needs.analyze_and_test.outputs.app_version }})
           make_latest: 'true'
+          body_path: release_body.md
           generate_release_notes: true
           files: release-artifacts/*
+      - name: Warn if any platform failed
+        if: |
+          needs.build_web.result != 'success' ||
+          needs.build_android.result != 'success' ||
+          needs.build_ios.result != 'success' ||
+          needs.build_macos.result != 'success' ||
+          needs.build_windows.result != 'success' ||
+          needs.build_linux.result != 'success'
+        run: |
+          echo "::warning::One or more platform builds did not succeed. All successful packages were still published in the GitHub Release."
 
   deploy_web_pages:
     name: Deploy Web App to GitHub Pages
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    if: always() && needs.build_web.result == 'success' && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
     needs: build_web
     runs-on: ubuntu-latest
     continue-on-error: true
