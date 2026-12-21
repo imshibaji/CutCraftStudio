@@ -37,6 +37,13 @@ class ExportProgressEvent {
 class VideoEngineChannel {
   static const MethodChannel _method =
       MethodChannel(AppMeta.methodChannelName);
+  static Future<void> setKeepAwake(bool enabled) async {
+    if (kIsWeb || !PlatformVideoHelper.isMobile) return;
+    try {
+      await _method.invokeMethod<void>('setKeepAwake', {'enabled': enabled});
+    } catch (_) {}
+  }
+
   static const EventChannel _progress =
       EventChannel(AppMeta.exportProgressChannelName);
 

@@ -38,6 +38,14 @@ final class VideoEnginePlugin: NSObject, FlutterStreamHandler {
 
     private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
         switch call.method {
+        case "setKeepAwake":
+            let args = call.arguments as? [String: Any]
+            let enabled = (args?["enabled"] as? Bool) ?? false
+            DispatchQueue.main.async {
+                UIApplication.shared.isIdleTimerDisabled = enabled
+            }
+            result(nil)
+
         case "getDeviceCapabilities":
             let supportsHevc = VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)
             result([

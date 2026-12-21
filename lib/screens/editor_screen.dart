@@ -1,4 +1,6 @@
+import 'dart:async';
 import '../services/audio_picker_service.dart';
+import '../services/keep_awake_service.dart';
 import '../services/media_picker_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -29,6 +31,8 @@ class _EditorScreenState extends State<EditorScreen> {
   bool _isSkippingGap = false;
   bool _isScrubSeeking = false;
   int? _pendingScrubSourceMs;
+  Uint8List? _scrubPreviewFrame;
+  Timer? _scrubResetTimer;
   DateTime _lastGapSeekAt = DateTime.fromMillisecondsSinceEpoch(0);
   final ScrollController _toolbarScrollCtrl = ScrollController();
   final Map<String, VideoPlayerController> _overlayVideoControllers = {};
@@ -415,6 +419,24 @@ class _EditorScreenState extends State<EditorScreen> {
     if (project == null || project.clips.isEmpty) return;
     final clamped = ms.clamp(0, project.totalDurationMs);
     editor.setPlayhead(clamped);
+
+    // Instant zero-latency frame preview from filmstrip while dragging the cursor!
+    final thumbs = editor.thumbnails;
+    if (thumbs.isNotEmpty && project.totalDurationMs > 0) {
+      final ratio = (clamped / project.totalDurationMs).clamp(0.0, 0.999);
+      final idx = (ratio * thumbs.length).floor().clamp(0, thumbs.length - 1);
+      if (mounted) {
+        setState(() {
+          _scrubPreviewFrame = thumbs[idx];
+        });
+      }
+      _scrubResetTimer?.cancel();
+      _scrubResetTimer = Timer(const Duration(milliseconds: 220), () {
+        if (mounted && _scrubPreviewFrame != null) {
+          setState(() => _scrubPreviewFrame = null);
+        }
+      });
+    }
 
     final mapped = editor.mapTimelineToSource(clamped);
     final vc = _videoController;
@@ -2108,6 +2130,8 @@ class _EditorScreenState extends State<EditorScreen> {
       vc.dispose();
     }
     _overlayVideoControllers.clear();
+    _scrubResetTimer?.cancel();
+    KeepAwakeService.setEnabled(false);
     super.dispose();
   }
 
@@ -2289,6 +2313,17 @@ class _EditorScreenState extends State<EditorScreen> {
                         ),
                       ),
                     ),
+                    // Instant frame-by-frame scrub thumbnail overlay while dragging timeline cursor
+                    if (_scrubPreviewFrame != null)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: Image.memory(
+                            _scrubPreviewFrame!,
+                            fit: BoxFit.contain,
+                            gaplessPlayback: true,
+                          ),
+                        ),
+                      ),
                     // Active Overlay Video (PiP) tracks
                     ...(project.overlayTracks
                         .where((t) =>
@@ -2536,6 +2571,41 @@ class _EditorScreenState extends State<EditorScreen> {
                 ),
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+
+  Widget _buildBackgroundExportBanner(EditorController editor) {
+    final pct = (editor.exportProgress * 100).round().clamp(0, 100);
+    return Material(
+      color: EditorTheme.accentSoft,
+      child: InkWell(
+        onTap: () => _openExportSheet(editor),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Row(
+            children: [
+              const SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2, color: EditorTheme.accent),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Exporting in background • $pct% (tap to view)',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: EditorTheme.textPrimary,
+                  ),
+                ),
+              ),
+              const Icon(Icons.open_in_new_rounded, size: 15, color: EditorTheme.accent),
+            ],
           ),
         ),
       ),
@@ -2902,6 +2972,8 @@ class _EditorScreenState extends State<EditorScreen> {
             bottom: true,
             child: Column(
               children: [
+                if (editor.exportState == ExportState.exporting)
+                  _buildBackgroundExportBanner(editor),
                 Expanded(
                   flex: 5,
                   child: _buildPreviewCanvas(editor, project, aspectRatio),

@@ -1,4 +1,4 @@
-# CutCraft Studio (v1.2.44+50)
+# CutCraft Studio (v1.2.45+51)
 
 একই **Flutter কোডবেস** দিয়ে **Android, iOS, Web, macOS, Windows, এবং Linux**-এ চালানোর উপযোগী একটি ক্রস-প্ল্যাটফর্ম ভিডিও এডিটর অ্যাপ। এতে রয়েছে **প্রো মাল্টি-ট্র্যাক টাইমলাইন** (ভিডিও ফ্রেম থাম্বনেইল স্ট্রিপ + অডিও ফ্রিকোয়েন্সি/ওয়েভফর্ম ট্র্যাক + ইউনিফাইড প্লেহেড), **নন-ডেস্ট্রাকটিভ এডিটিং** (Undo/Redo), এবং **240p → 4K** হার্ডওয়্যার এক্সপোর্ট ইঞ্জিন (Android **Jetpack Media3 1.9.2** + iOS **AVFoundation / VideoToolbox**)।
 
@@ -282,3 +282,9 @@ git push origin v1.2.0
 - **Multi-Track Timeline Optimization**: Placed `TimelineStrip` inside a vertically scrollable `Flexible` (mobile) / `Expanded` (desktop) container so adding many `T2+`/`A1+` tracks scrolls cleanly without pushing tools off-screen or overflowing.
 - **Live Frame-by-Frame Scrubbing Preview**: Added coalesced `_pumpScrubSeek` in `_EditorScreenState._seekTo` so dragging the playhead renders the latest video frame smoothly in real time alongside all active overlays.
 - **Desktop File Loading Fix (`MediaPickerService` + `audio_picker_io.dart`)**: Replaced desktop-unsupported `ImagePicker` / stub audio picker calls with native OS file dialogs (`osascript` on macOS, PowerShell `OpenFileDialog` on Windows, `zenity`/`kdialog` on Linux) for Video, Image, and Audio loading across all desktop platforms.
+
+### v1.2.45+51 (2026-12-22)
+- **Keep Screen Awake (Mobile, Desktop & Web)**: Added zero-dependency `KeepAwakeService` (`FLAG_KEEP_SCREEN_ON` on Android, `isIdleTimerDisabled` on iOS, `caffeinate -d -i` on macOS, Wake Lock API via `dart:js_interop` on Web) wired into `EditorScreen`.
+- **Background Export / Render WakeLock**: Added `WAKE_LOCK` & `FOREGROUND_SERVICE` in `AndroidManifest.xml`, partial `PowerManager.WakeLock` around Media3 `Transformer` exports in `VideoEnginePlugin.kt`, **Run in Background** button in `ExportSheet`, and a live background progress banner in `EditorScreen`.
+- **Zero-Latency Scrub Frame Preview**: While dragging the timeline cursor, `_seekTo` now displays the exact nearest filmstrip frame instantly on the main preview canvas (`Image.memory` with `gaplessPlayback: true`) while decoding the full-res frame underneath.
+- **Visible Horizontal Scrollbar on Transitions Bar**: Wrapped the `Drag Transition:` palette in `timeline_strip.dart` inside a dedicated `_TransitionPaletteBar` with `Scrollbar(thumbVisibility: true, trackVisibility: true)` so all transition effects are clearly scrollable on mobile.

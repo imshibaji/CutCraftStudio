@@ -67,6 +67,12 @@ class ExportSheet extends StatelessWidget {
                   presetLabel: controller.selectedPreset.label,
                   onCancel: controller.cancelExport,
                 ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.picture_in_picture_alt_rounded, size: 18),
+                  label: const Text('Run in Background (Keep Rendering)'),
+                ),
               ] else if (state == ExportState.completed) ...[
                 _ExportCompletedView(
                   filePath: controller.exportedFilePath ?? '',

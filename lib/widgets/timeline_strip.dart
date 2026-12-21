@@ -284,82 +284,7 @@ class TimelineStrip extends StatelessWidget {
           ),
           const SizedBox(height: 6),
 
-          // Drag-and-Drop Transition Palette (drag onto any cut seam or clip!)
-          SizedBox(
-            height: 26,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              children: [
-                const Center(
-                  child: Padding(
-                    padding: EdgeInsets.only(right: 6),
-                    child: Text(
-                      'Drag Transition:',
-                      style: TextStyle(
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w600,
-                        color: EditorTheme.textSecondary,
-                      ),
-                    ),
-                  ),
-                ),
-                ...TransitionType.values.map((tr) {
-                  final chip = Container(
-                    margin: const EdgeInsets.only(right: 5),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: tr == TransitionType.none
-                          ? EditorTheme.surfaceElevated
-                          : EditorTheme.accentSoft,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: tr == TransitionType.none
-                            ? EditorTheme.border
-                            : EditorTheme.accent.withValues(alpha: 0.55),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          tr == TransitionType.none
-                              ? Icons.block_rounded
-                              : Icons.compare_arrows_rounded,
-                          size: 11,
-                          color: tr == TransitionType.none
-                              ? EditorTheme.textSecondary
-                              : EditorTheme.accent,
-                        ),
-                        const SizedBox(width: 3),
-                        Text(
-                          tr.label,
-                          style: TextStyle(
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w600,
-                            color: tr == TransitionType.none
-                                ? EditorTheme.textSecondary
-                                : EditorTheme.textPrimary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                  return Draggable<TransitionType>(
-                    data: tr,
-                    feedback: Material(
-                      color: Colors.transparent,
-                      child: Opacity(opacity: 0.9, child: chip),
-                    ),
-                    childWhenDragging: Opacity(opacity: 0.4, child: chip),
-                    child: chip,
-                  );
-                }),
-              ],
-            ),
-          ),
+          const _TransitionPaletteBar(),
           const SizedBox(height: 6),
 
           // Full-Timeline Overview Mini-Map with Cut Seam Markers
@@ -1948,4 +1873,109 @@ class _MiniWaveformPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _MiniWaveformPainter oldDelegate) =>
       oldDelegate.samples != samples || oldDelegate.color != color;
+}
+
+class _TransitionPaletteBar extends StatefulWidget {
+  const _TransitionPaletteBar();
+
+  @override
+  State<_TransitionPaletteBar> createState() => _TransitionPaletteBarState();
+}
+
+class _TransitionPaletteBarState extends State<_TransitionPaletteBar> {
+  final ScrollController _scrollCtrl = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 36,
+      child: Scrollbar(
+        controller: _scrollCtrl,
+        thumbVisibility: true,
+        trackVisibility: true,
+        thickness: 4,
+        radius: const Radius.circular(4),
+        child: SingleChildScrollView(
+          controller: _scrollCtrl,
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.only(bottom: 8, right: 6),
+          child: Row(
+            children: [
+              const Padding(
+                padding: EdgeInsets.only(right: 6),
+                child: Text(
+                  'Drag Transition:',
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w600,
+                    color: EditorTheme.textSecondary,
+                  ),
+                ),
+              ),
+              ...TransitionType.values.map((tr) {
+                final chip = Container(
+                  margin: const EdgeInsets.only(right: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tr == TransitionType.none
+                        ? EditorTheme.surfaceElevated
+                        : EditorTheme.accentSoft,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: tr == TransitionType.none
+                          ? EditorTheme.border
+                          : EditorTheme.accent.withValues(alpha: 0.55),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        tr == TransitionType.none
+                            ? Icons.block_rounded
+                            : Icons.compare_arrows_rounded,
+                        size: 11,
+                        color: tr == TransitionType.none
+                            ? EditorTheme.textSecondary
+                            : EditorTheme.accent,
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        tr.label,
+                        style: TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w600,
+                          color: tr == TransitionType.none
+                              ? EditorTheme.textSecondary
+                              : EditorTheme.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+                return Draggable<TransitionType>(
+                  data: tr,
+                  feedback: Material(
+                    color: Colors.transparent,
+                    child: Opacity(opacity: 0.9, child: chip),
+                  ),
+                  childWhenDragging: Opacity(opacity: 0.4, child: chip),
+                  child: chip,
+                );
+              }),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

@@ -1,6 +1,9 @@
 package com.cutcraft.video_editor
 
 import android.content.Context
+import android.view.WindowManager
+import android.os.PowerManager
+import android.app.Activity
 import android.graphics.Bitmap
 import android.media.MediaCodec
 import android.media.MediaCodecList
@@ -53,6 +56,7 @@ class VideoEnginePlugin(
     private var progressSink: EventChannel.EventSink? = null
     private var activeTransformer: Transformer? = null
     private var progressRunnable: Runnable? = null
+    private var exportWakeLock: PowerManager.WakeLock? = null
 
     init {
         MethodChannel(messenger, METHOD_CHANNEL).setMethodCallHandler(this)
@@ -100,6 +104,18 @@ class VideoEnginePlugin(
                 }
             }
             "exportVideo" -> handleExport(call, result)
+            "setKeepAwake" -> {
+                val enabled = call.argument<Boolean>("enabled") ?: false
+                mainHandler.post {
+                    val act = context as? Activity
+                    if (enabled) {
+                        act?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        act?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                }
+                result.success(null)
+            }
             "cancelExport" -> {
                 cancelActiveExport()
                 result.success(null)
@@ -354,6 +370,7 @@ class VideoEnginePlugin(
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     stopProgressPolling()
+                    releaseExportWakeLock()
                     emitProgress(1.0, "completed", outputPath, null)
                 }
 
@@ -363,6 +380,7 @@ class VideoEnginePlugin(
                     exportException: ExportException,
                 ) {
                     stopProgressPolling()
+                    releaseExportWakeLock()
                     emitProgress(0.0, "error", null, exportException.message ?: "Export failed")
                 }
             })
@@ -370,6 +388,7 @@ class VideoEnginePlugin(
 
         activeTransformer = transformer
         File(outputPath).parentFile?.mkdirs()
+        acquireExportWakeLock()
         transformer.start(composition, outputPath)
         startProgressPolling(transformer)
         result.success(outputPath)
@@ -397,8 +416,32 @@ class VideoEnginePlugin(
         progressRunnable = null
     }
 
+    private fun acquireExportWakeLock() {
+        runCatching {
+            releaseExportWakeLock()
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            exportWakeLock = pm?.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "cutcraft:export_wakelock"
+            )?.apply {
+                setReferenceCounted(false)
+                acquire(60 * 60 * 1000L)
+            }
+        }
+    }
+
+    private fun releaseExportWakeLock() {
+        runCatching {
+            if (exportWakeLock?.isHeld == true) {
+                exportWakeLock?.release()
+            }
+            exportWakeLock = null
+        }
+    }
+
     private fun cancelActiveExport() {
         stopProgressPolling()
+        releaseExportWakeLock()
         activeTransformer?.cancel()
         activeTransformer = null
     }
