@@ -48,7 +48,7 @@ Future<html.VideoElement?> _loadVideo(String src) async {
     ..src = src
     ..crossOrigin = 'anonymous'
     ..muted = true
-    ..playsInline = true
+    ..setAttribute('playsinline', 'true')
     ..preload = 'auto';
   try {
     await v.onLoadedMetadata.first.timeout(const Duration(seconds: 6));
