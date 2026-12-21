@@ -98,12 +98,8 @@ jobs:
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 --decode > android/app/upload-keystore.jks
-            cat <<EOF > android/key.properties
-            storePassword=$KEYSTORE_PASS
-            keyPassword=$KEY_PASS
-            keyAlias=$KEY_ALIAS
-            storeFile=upload-keystore.jks
-            EOF
+            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n' \
+              "$KEYSTORE_PASS" "$KEY_PASS" "$KEY_ALIAS" > android/key.properties
           else
             echo "No Android keystore secret configured; building with debug signing fallback."
           fi
@@ -131,10 +127,23 @@ jobs:
         with:
           channel: ${{ env.FLUTTER_VERSION }}
           cache: true
-      - name: Ensure iOS scaffolding exists
+      - name: Ensure iOS scaffolding & register VideoEnginePlugin.swift
         run: |
           if [ ! -f ios/Runner.xcodeproj/project.pbxproj ]; then
             flutter create --platforms=ios --org com.shibaji.cutcraft .
+          fi
+          if [ -f ios/Runner/VideoEnginePlugin.swift ] && ! grep -q "VideoEnginePlugin.swift" ios/Runner.xcodeproj/project.pbxproj; then
+            ruby -r xcodeproj -e '
+              proj = Xcodeproj::Project.open("ios/Runner.xcodeproj")
+              target = proj.targets.find { |t| t.name == "Runner" }
+              group = proj.main_group.find_subpath("Runner", true)
+              file_ref = group.files.find { |f| f.path == "VideoEnginePlugin.swift" } || group.new_file("VideoEnginePlugin.swift")
+              unless target.source_build_phase.files_references.include?(file_ref)
+                target.add_file_references([file_ref])
+              end
+              proj.save
+              puts "Registered VideoEnginePlugin.swift in ios/Runner.xcodeproj"
+            '
           fi
       - run: flutter pub get
       - run: flutter build ios --release --no-codesign

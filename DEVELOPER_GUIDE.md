@@ -1,4 +1,4 @@
-# Developer Guide — CutCraft Studio (v1.2.33+39)
+# Developer Guide — CutCraft Studio (v1.2.36+42)
 
 এই ডকুমেন্টে **CutCraft Studio**-এর মাল্টি-প্ল্যাটফর্ম আর্কিটেকচার, ভিডিও ফ্রেম থাম্বনেইল ও অডিও ওয়েভফর্ম/ফ্রিকোয়েন্সি পাইপলাইন, এ পর্যন্ত করা সব বাগ ফিক্স, প্ল্যাটফর্ম চ্যানেল কন্ট্রাক্ট এবং **GitHub Actions CI/CD** পাবলিশিং গাইড নথিভুক্ত করা হয়েছে।
 
@@ -6,7 +6,7 @@
 
 ```text
 Flutter UI (lib/) — Single Codebase (Mobile, Desktop & Web)
- ├── config/app_meta.dart                    # Version (1.2.33+39) & channel names
+ ├── config/app_meta.dart                    # Version (1.2.36+42) & channel names
  ├── models/                                 # Timeline, ExportPreset (240p–4K), Capabilities
  ├── controllers/editor_controller.dart      # State, Undo/Redo, thumbnails & waveform loading
  ├── services/
@@ -204,3 +204,13 @@ Flutter UI (lib/) — Single Codebase (Mobile, Desktop & Web)
 - **Fixed Burned/Over-Exposed Export & Preview Colors**: `ColorAdjustments` defaults `contrast` and `saturation` to `1.0` (not `0.0`); fixed `_cssFilter` (`web_compositor_web.dart`) and `_buildColorFilter` (`editor_screen.dart`) so neutral clips export with accurate 100% original color instead of 160% contrast / 170% saturation.
 - **Added Real Multi-Track Audio Mixing in Web Export**: Connected `T1`, `T2+` overlay videos, and standalone imported audio tracks through `Web Audio API` (`AudioContext` + `GainNode` + `MediaStreamDestination`) straight into `MediaRecorder`, honoring mute, volume, and detached audio state.
 - **Native MP4 Format Preference**: Prioritizes `video/mp4;codecs=avc1.42E01E,mp4a.40.2` / `video/mp4` when supported by the browser, saving as `.mp4` automatically (falls back to `vp8,opus` `.webm` only when the browser lacks MP4 MediaRecorder support).
+
+### v1.2.34+40 (2026-12-22)
+- **Fixed GitHub Actions Android Keystore Script (`build_android`)**: Replaced the indented `cat <<EOF` heredoc in `.github/workflows/multiplatform-release.yml` (which caused bash `warning: here-document delimited by end-of-file` / `exit code 2`) with an indentation-safe `printf` command to generate `android/key.properties`.
+- **Validated All Workflow Bash Scripts**: Verified YAML structure and `bash -n` syntax across all shell `run:` blocks in the multi-platform release workflow.
+
+### v1.2.35+41 (2026-12-22)
+- **Fixed iOS Xcode Build Error (`Cannot find 'VideoEnginePlugin' in scope`)**: Added automatic registration of `ios/Runner/VideoEnginePlugin.swift` into the `Runner` Xcode target (`ios/Runner.xcodeproj/project.pbxproj`) using `xcodeproj` in `.github/workflows/multiplatform-release.yml` right after `flutter create --platforms=ios`.
+
+### v1.2.36+42 (2026-12-22)
+- **Updated GitHub Auto-Update Repository (`lib/config/app_meta.dart`)**: Pointed `githubRepoOwner` and `githubRepoName` to **`imshibaji/CutCraftStudio`** so desktop/mobile auto-update checks fetch directly from the live repository's GitHub Releases.

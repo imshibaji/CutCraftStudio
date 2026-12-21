@@ -1,4 +1,4 @@
-# CutCraft Studio (v1.2.33+39)
+# CutCraft Studio (v1.2.36+42)
 
 একই **Flutter কোডবেস** দিয়ে **Android, iOS, Web, macOS, Windows, এবং Linux**-এ চালানোর উপযোগী একটি ক্রস-প্ল্যাটফর্ম ভিডিও এডিটর অ্যাপ। এতে রয়েছে **প্রো মাল্টি-ট্র্যাক টাইমলাইন** (ভিডিও ফ্রেম থাম্বনেইল স্ট্রিপ + অডিও ফ্রিকোয়েন্সি/ওয়েভফর্ম ট্র্যাক + ইউনিফাইড প্লেহেড), **নন-ডেস্ট্রাকটিভ এডিটিং** (Undo/Redo), এবং **240p → 4K** হার্ডওয়্যার এক্সপোর্ট ইঞ্জিন (Android **Jetpack Media3 1.9.2** + iOS **AVFoundation / VideoToolbox**)।
 
@@ -240,3 +240,13 @@ git push origin v1.2.0
 - **Fixed Burned/Over-Exposed Export & Preview Colors**: `ColorAdjustments` defaults `contrast` and `saturation` to `1.0` (not `0.0`); fixed `_cssFilter` (`web_compositor_web.dart`) and `_buildColorFilter` (`editor_screen.dart`) so neutral clips export with accurate 100% original color instead of 160% contrast / 170% saturation.
 - **Added Real Multi-Track Audio Mixing in Web Export**: Connected `T1`, `T2+` overlay videos, and standalone imported audio tracks through `Web Audio API` (`AudioContext` + `GainNode` + `MediaStreamDestination`) straight into `MediaRecorder`, honoring mute, volume, and detached audio state.
 - **Native MP4 Format Preference**: Prioritizes `video/mp4;codecs=avc1.42E01E,mp4a.40.2` / `video/mp4` when supported by the browser, saving as `.mp4` automatically (falls back to `vp8,opus` `.webm` only when the browser lacks MP4 MediaRecorder support).
+
+### v1.2.34+40 (2026-12-22)
+- **Fixed GitHub Actions Android Keystore Script (`build_android`)**: Replaced the indented `cat <<EOF` heredoc in `.github/workflows/multiplatform-release.yml` (which caused bash `warning: here-document delimited by end-of-file` / `exit code 2`) with an indentation-safe `printf` command to generate `android/key.properties`.
+- **Validated All Workflow Bash Scripts**: Verified YAML structure and `bash -n` syntax across all shell `run:` blocks in the multi-platform release workflow.
+
+### v1.2.35+41 (2026-12-22)
+- **Fixed iOS Xcode Build Error (`Cannot find 'VideoEnginePlugin' in scope`)**: Added automatic registration of `ios/Runner/VideoEnginePlugin.swift` into the `Runner` Xcode target (`ios/Runner.xcodeproj/project.pbxproj`) using `xcodeproj` in `.github/workflows/multiplatform-release.yml` right after `flutter create --platforms=ios`.
+
+### v1.2.36+42 (2026-12-22)
+- **Updated GitHub Auto-Update Repository (`lib/config/app_meta.dart`)**: Pointed `githubRepoOwner` and `githubRepoName` to **`imshibaji/CutCraftStudio`** so desktop/mobile auto-update checks fetch directly from the live repository's GitHub Releases.
