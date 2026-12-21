@@ -142,9 +142,10 @@ class _EditorScreenState extends State<EditorScreen> {
   /// Real 4x5 ColorMatrix combining brightness, contrast, saturation, and filterPreset
   /// so BW, Warm, Cool, Vintage, Vivid, Cinema, and Dramatic all render visibly on T1 & T2+.
   ColorFilter _buildColorFilter(ColorAdjustments adj) {
-    final c = (1.0 + adj.contrast * 0.5).clamp(0.3, 2.2);
+    // contrast & saturation are already centered at 1.0 (NOT 0.0) in ColorAdjustments!
+    final c = adj.contrast.clamp(0.4, 1.8);
     final b = adj.brightness * 120.0;
-    double sat = (1.0 + adj.saturation * 0.7).clamp(0.0, 2.5);
+    double sat = adj.saturation.clamp(0.0, 2.2);
     double rMult = 1.0, gMult = 1.0, bMult = 1.0;
 
     switch (adj.filterPreset.toLowerCase()) {

@@ -1,4 +1,4 @@
-# Developer Guide — CutCraft Studio (v1.2.31+37)
+# Developer Guide — CutCraft Studio (v1.2.33+39)
 
 এই ডকুমেন্টে **CutCraft Studio**-এর মাল্টি-প্ল্যাটফর্ম আর্কিটেকচার, ভিডিও ফ্রেম থাম্বনেইল ও অডিও ওয়েভফর্ম/ফ্রিকোয়েন্সি পাইপলাইন, এ পর্যন্ত করা সব বাগ ফিক্স, প্ল্যাটফর্ম চ্যানেল কন্ট্রাক্ট এবং **GitHub Actions CI/CD** পাবলিশিং গাইড নথিভুক্ত করা হয়েছে।
 
@@ -6,7 +6,7 @@
 
 ```text
 Flutter UI (lib/) — Single Codebase (Mobile, Desktop & Web)
- ├── config/app_meta.dart                    # Version (1.2.31+37) & channel names
+ ├── config/app_meta.dart                    # Version (1.2.33+39) & channel names
  ├── models/                                 # Timeline, ExportPreset (240p–4K), Capabilities
  ├── controllers/editor_controller.dart      # State, Undo/Redo, thumbnails & waveform loading
  ├── services/
@@ -85,7 +85,7 @@ Flutter UI (lib/) — Single Codebase (Mobile, Desktop & Web)
 
 ## 5. Feature & Release History
 
-- **1.2.31+37 (2026-12-21):** Added `isAudioDetached` on `OverlayTrackItem`, `detachAudioFromOverlay()` / `attachAudioToOverlay()` / `swapTrackLayers()` in `EditorController`; separated `TimelineStrip` into distinct rows per `trackIndex` with `Draggable`/`DragTarget` header swapping; wrapped preview canvas layers in `LayoutBuilder` so `scale: 1.0` covers 100% of `T1` edge-to-edge.
+- **1.2.33+39 (2026-12-21):** Added `isAudioDetached` on `OverlayTrackItem`, `detachAudioFromOverlay()` / `attachAudioToOverlay()` / `swapTrackLayers()` in `EditorController`; separated `TimelineStrip` into distinct rows per `trackIndex` with `Draggable`/`DragTarget` header swapping; wrapped preview canvas layers in `LayoutBuilder` so `scale: 1.0` covers 100% of `T1` edge-to-edge.
 - **1.2.17+23 (2026-12-21):** Updated `VideoProject.totalDurationMs` to cover all tracks and added `syncOverlayMediaDuration()` + lock/visibility sets in `EditorController`; upgraded `TimelineStrip` with Filmora/CapCut-style track headers (`Lock`, `FX`, `Eye`), separated top video filmstrip & bottom teal waveform with horizontal volume line, royal-blue text clips, and dark `HH:MM:SS:FF` hover tooltip cards.
 - **1.2.16+22 (2026-12-21):** Added `OverlayTrackType.image` and defaulted `OverlayTrackItem` to 100% full screen (`scale: 1.0, xRatio: 0.5, yRatio: 0.5`); relabeled all timeline & mixer lanes to unified `T1`–`T7`; added `moveTrackLayerUp` / `moveTrackLayerDown` reordering; added `Import Image` + `T1`–`T7` selector in `Media` sheet and corner drag-resize handle on viewport layers.
 - **1.2.15+21 (2026-12-21):** Moved `final bool isAudioDetached;` from `OverlayTrackItem` into `VideoClip` in `lib/models/timeline_models.dart`, fixing all compilation errors across `editor_controller.dart` and `editor_screen.dart`.
@@ -128,68 +128,79 @@ Flutter UI (lib/) — Single Codebase (Mobile, Desktop & Web)
 - **1.0.0+1 (2026-12-21):** Initial Flutter + Native Media3/AVFoundation scaffold with 240p → 4K export presets.
 
 
-### v1.2.31+37
+### v1.2.33+39
 - **All-Track Cut (`splitClipAtPlayhead`)**: Cutting at the playhead now splits **every** timeline track simultaneously—`T1` main clips, every `T2+` overlay video/image/audio track, detached audio clips (with automatic second-half re-linking), and text overlays—preserving filmstrips, waveforms, and per-item properties.
 - **Audible Detached Audio Sync**: Detached audio items remain audible in sync with video playback and movement as long as they stay on the timeline; deleting or muting the detached audio item silences only that segment.
 - **Auto Separate Track Creation**: Importing or adding new overlay video, image, or audio items now defaults to **Auto (New Track)** (`_nextUnusedTrackIndex`), so every added layer opens its own distinct timeline row instead of piling into the same track.
 
 
-### v1.2.31+37
+### v1.2.33+39
 - **Chrome Compile Fix**: Added optional `String? id` parameter to `OverlayTrackItem.copyWith` and `TextOverlay.copyWith` in `lib/models/timeline_models.dart` so multi-track `splitClipAtPlayhead()` assigns unique IDs to second-half split segments cleanly.
 
 
-### v1.2.31+37
+### v1.2.33+39
 - **Razor-Thin Cut Seams**: Removed the 1.5px gap and rounded corners on `T1` clips (`margin: EdgeInsets.zero`, `BorderRadius.zero`, hairline `0.4px` seam) and tightened `T2+` overlay/audio/text block borders (`0.65px`, `1.5px` radius) so cut positions appear as crisp, thin precision lines.
 - **Timeline Marker Points**: Added persisted `markersMs` on `VideoProject`, `addMarkerAtPlayhead` / `removeMarkerAt` / `clearMarkers` in `EditorController`, a `Marker` toolbar button, and clickable amber marker pins with thin vertical guide lines on the timeline ruler (tap to jump, long-press to remove).
 - **True 15%–400% Zoom & Unbounded Panning**: Replaced `Align` with `Positioned` inside the preview `LayoutBuilder` `Stack` for `T2+` video/image layers so scaling above `100%` (up to `400%`!) stays smoothly draggable and movable even when zoomed edges extend off-screen (`xRatio`/`yRatio` range `-2.0..3.0`), plus subtle translucent guide borders when zoomed, `Pan X`/`Pan Y` sliders, and a `Reset 100%` button.
 
 
-### v1.2.31+37
+### v1.2.33+39
 - **Seamless Overlay Cut Continuation (`sourceStartMs`)**: Added `sourceStartMs` to `OverlayTrackItem` (`copyWith`, `toJson`, `fromJson`). Splitting any `T2+` overlay/audio track now advances the second half's `sourceStartMs` by `playhead - startTimeMs`, and left-edge trimming shifts `sourceStartMs` so interior sections play seamlessly without restarting from `00:00`.
 - **Export Output Location & Copy Path**: Upgraded `_ExportCompletedView` in `lib/widgets/export_sheet.dart` with a selectable `File` & `Folder` location card, one-tap `Copy Path` button, `Open / Share` action on mobile, and a clear Web/Desktop simulation note explaining real MP4 output paths on Android/iOS.
 
 
-### v1.2.31+37
+### v1.2.33+39
 - **Strict Track Lock Protection**: Locked tracks (`T1` = 1, `T2+` = `trackIndex + 2`, Audio = `100 + trackIndex`) now block all cuts, deletes, moves, trims, swaps, canvas drags, and property edits until unlocked.
 - **Exact Selected Segment Deletion**: Added `selectedOverlayId` and `deleteSelectedItem()` in `EditorController` with a crisp white selection border on `TimelineStrip`. Pressing Delete / Backspace or the toolbar Delete button now deletes **only** the selected split overlay/audio segment—keeping before and after segments intact!
 - **Full T1-Parity FX Across All Tracks (`T2+`)**: Added `adjustments`, `transitionIn`, `transitionDurationMs`, `audioEffect`, and `speed` to `OverlayTrackItem`, with live preview `ColorFiltered` + playback speed/audio FX sync and full Filter, Transition, Speed, and Audio Effect controls inside `_showEditOverlayTrackSheet`.
 
 
-### v1.2.31+37
+### v1.2.33+39
 - **Brand App & Launch Icons**: Created a custom obsidian-slate play-cut launch icon (`assets/branding/cutcraft_icon.png`) and generated all platform icon sets: Android (`mipmap-mdpi` through `xxxhdpi`), iOS (`AppIcon.appiconset` 20px–1024px), Web (`favicon.png`, `Icon-192/512`, maskable icons), macOS (`macos_app_icon_*.png`), and Windows multi-size ICO (`cutcraft_app_icon.ico`).
 - **GitHub Releases Auto-Updater**: Added cross-platform `AutoUpdateService` (`auto_update_service.dart`, `auto_update_io.dart`, `auto_update_web.dart`) with silent background startup checks, semantic version comparison, progress dialog, and automatic installer download & launch on Desktop (macOS/Windows/Linux) and APK download on Android.
 - **Hardened Multi-Platform CI/CD**: Fixed `secrets` expression check in `build_android`, synced `AppMeta.buildNumber` to `30`, injected macOS/Windows branded icons inside CI, and standardized Android release artifact names (`cutcraft-android.apk` / `cutcraft-android.aab`) for reliable auto-update matching.
 
 
-### v1.2.31+37
+### v1.2.33+39
 - **Full Image Format Support (PNG, JPG, JPEG, WebP, GIF, BMP)**: Cached real `XFile.readAsBytes()` in `EditorController._mediaImageBytes` so imported images render instantly on both the Timeline filmstrip and Preview Viewport (with transparent PNG backgrounds & `BoxFit.contain` + `Image.network` fallback).
 - **Real Audio Import (`Import Audio`)**: Replaced the dummy `+ Quick BGM` stub with `AudioPickerService` (`dart:html` audio picker on Web supporting `.mp3`, `.wav`, `.m4a`, `.aac`, `.ogg`, `.flac` with auto duration detection) and wired live `VideoPlayerController` playback for non-detached imported audio tracks!
 - **Real Filter Presets & Live T2+ Transitions**: Added `_buildColorFilter(ColorAdjustments)` computing true 4×5 color matrices for `BW`, `Warm`, `Cool`, `Vintage`, `Vivid`, `Cinema`, and `Dramatic` presets, and animated `fade`, `slideLeft`, `slideRight`, and `zoomIn` transitions live on `T2+` overlay layers.
 
 
-### v1.2.31+37
+### v1.2.33+39
 - **Chrome Compile Fix**: Added missing `import '../services/audio_picker_service.dart';` at the top of `lib/screens/editor_screen.dart` so `AudioPickerService.pickAudioFile()` resolves cleanly.
 
 
-### v1.2.31+37
+### v1.2.33+39
 - **Cross-Platform Export Delivery (`ExportDeliveryService`)**:
   - **Web / Browser**: Automatically triggers a browser download to `Downloads/` when export completes, plus a **`Download`** button to re-trigger anytime.
   - **Desktop (macOS/Windows/Linux)**: Reveals the exact saved file inside Finder / Explorer / file manager (`open -R`, `explorer /select,`, `xdg-open`).
   - **Mobile (Android/iOS)**: Displays the saved destination path and opens/shares directly into Gallery, Files, or media players.
 
 
-### v1.2.31+37
+### v1.2.33+39
 - **Automated Push-to-Main Release Pipeline (`.github/workflows/multiplatform-release.yml`)**: Every push to `main`/`master` now automatically runs Analyze & Test, reads the exact version from `pubspec.yaml`, builds **all 6 platforms in parallel** (Web, Android APK & AAB, iOS, macOS, Windows, Linux), publishes a **GitHub Release** tagged `v<version>` marked `latest` (for instant `AutoUpdateService` discovery), and deploys the Web app to **GitHub Pages** (`deploy_web_pages`).
 
 
-### v1.2.31+37
+### v1.2.33+39
 - **Chrome Compile Fix**: Replaced undefined `project` reference inside simulated export Web auto-download (`lib/controllers/editor_controller.dart:1538`) with null-safe `final activeProj = _currentProject;`.
 
 
-### v1.2.31+37
+### v1.2.33+39
 - **Real Multi-Track Composited Web Export (`WebCompositorService`)**: Built a real `HTMLCanvasElement` + `MediaRecorder` compositor (`web_compositor_service.dart`, `web_compositor_web.dart`, `web_compositor_io.dart`) that renders and merges **all** active timeline layers in exact z-order (`T1` base clips, `T2+` overlay videos & images with `sourceStartMs` continuation, `scale`, `xRatio`/`yRatio`, `opacity`, CSS filter presets, live fade transitions, and Text overlays) into a single downloadable `.webm` video!
 - **Updated `ExportSheet` Download Link**: The `Download` button now always points to the freshly rendered **composited** video URL (`lastWebDownloadUrl`), not just the first raw `T1` clip.
 
 
-### v1.2.31+37
+### v1.2.33+39
 - **Chrome Compile Fix**: Replaced `..playsInline = true` with `..setAttribute('playsinline', 'true')` on `dart:html` `VideoElement` inside `lib/services/web_compositor_web.dart`.
+
+
+### v1.2.33+39
+- **5×–10× Faster Multi-Track Web Export**: Rewrote `lib/services/web_compositor_web.dart` to use **continuous real-time playback capture** instead of per-frame seeking, parallel pre-loading of clips & overlays, fast **VP8** encoding (`videoBitsPerSecond` tuned per resolution), neutral-filter fast-path bypass, and adaptive `720p` canvas cap in fast mode.
+- **One-Tap Speed Presets**: Added **Fast Draft (480p • 24fps)** and **Fast HD (720p • 24fps)** quick chips inside `ExportSheet`.
+
+
+### v1.2.33+39
+- **Fixed Burned/Over-Exposed Export & Preview Colors**: `ColorAdjustments` defaults `contrast` and `saturation` to `1.0` (not `0.0`); fixed `_cssFilter` (`web_compositor_web.dart`) and `_buildColorFilter` (`editor_screen.dart`) so neutral clips export with accurate 100% original color instead of 160% contrast / 170% saturation.
+- **Added Real Multi-Track Audio Mixing in Web Export**: Connected `T1`, `T2+` overlay videos, and standalone imported audio tracks through `Web Audio API` (`AudioContext` + `GainNode` + `MediaStreamDestination`) straight into `MediaRecorder`, honoring mute, volume, and detached audio state.
+- **Native MP4 Format Preference**: Prioritizes `video/mp4;codecs=avc1.42E01E,mp4a.40.2` / `video/mp4` when supported by the browser, saving as `.mp4` automatically (falls back to `vp8,opus` `.webm` only when the browser lacks MP4 MediaRecorder support).

@@ -4,15 +4,24 @@ import 'dart:convert';
 import 'dart:html' as html;
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:web_audio' as audio;
 
 import '../models/export_preset.dart';
 import '../models/timeline_models.dart';
 import 'web_compositor_service.dart';
 
+/// ColorAdjustments uses: brightness neutral=0.0 (-0.5..0.5), contrast neutral=1.0 (0.5..1.5),
+/// saturation neutral=1.0 (0.0..2.0). Never add 1.0 to contrast or saturation!
 String _cssFilter(ColorAdjustments adj) {
-  final bright = (1.0 + adj.brightness * 0.6).clamp(0.2, 2.2);
-  final cont = (1.0 + adj.contrast * 0.6).clamp(0.2, 2.5);
-  final sat = (1.0 + adj.saturation * 0.7).clamp(0.0, 2.8);
+  final isNeutral = adj.filterPreset.toLowerCase() == 'none' &&
+      adj.brightness.abs() < 0.01 &&
+      (adj.contrast - 1.0).abs() < 0.01 &&
+      (adj.saturation - 1.0).abs() < 0.01;
+  if (isNeutral) return 'none';
+
+  final bright = (1.0 + adj.brightness).clamp(0.4, 1.8);
+  final cont = adj.contrast.clamp(0.4, 1.8);
+  final sat = adj.saturation.clamp(0.0, 2.2);
   final parts = <String>[
     'brightness(${(bright * 100).round()}%)',
     'contrast(${(cont * 100).round()}%)',
@@ -22,20 +31,20 @@ String _cssFilter(ColorAdjustments adj) {
     case 'bw':
       parts.add('grayscale(100%)');
     case 'vintage':
-      parts.add('sepia(65%)');
+      parts.add('sepia(55%)');
     case 'warm':
-      parts.add('sepia(25%)');
-      parts.add('hue-rotate(-10deg)');
+      parts.add('sepia(22%)');
+      parts.add('hue-rotate(-8deg)');
     case 'cool':
-      parts.add('hue-rotate(15deg)');
+      parts.add('hue-rotate(12deg)');
     case 'vivid':
-      parts.add('saturate(145%)');
+      parts.add('saturate(130%)');
     case 'cinema':
-      parts.add('contrast(112%)');
-      parts.add('saturate(90%)');
+      parts.add('contrast(108%)');
+      parts.add('saturate(92%)');
     case 'dramatic':
-      parts.add('contrast(125%)');
-      parts.add('saturate(80%)');
+      parts.add('contrast(118%)');
+      parts.add('saturate(85%)');
     default:
       break;
   }
@@ -47,12 +56,28 @@ Future<html.VideoElement?> _loadVideo(String src) async {
   final v = html.VideoElement()
     ..src = src
     ..crossOrigin = 'anonymous'
-    ..muted = true
+    ..muted = false
+    ..volume = 1.0
     ..setAttribute('playsinline', 'true')
     ..preload = 'auto';
   try {
-    await v.onLoadedMetadata.first.timeout(const Duration(seconds: 6));
+    await v.onLoadedMetadata.first.timeout(const Duration(seconds: 5));
     return v;
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<html.AudioElement?> _loadAudio(String src) async {
+  if (src.isEmpty) return null;
+  final a = html.AudioElement(src)
+    ..crossOrigin = 'anonymous'
+    ..muted = false
+    ..volume = 1.0
+    ..preload = 'auto';
+  try {
+    await a.onLoadedMetadata.first.timeout(const Duration(seconds: 4));
+    return a;
   } catch (_) {
     return null;
   }
@@ -69,21 +94,34 @@ Future<html.ImageElement?> _loadImage(String src, Uint8List? bytes) async {
     return null;
   }
   try {
-    await img.onLoad.first.timeout(const Duration(seconds: 5));
+    await img.onLoad.first.timeout(const Duration(seconds: 4));
     return img;
   } catch (_) {
     return null;
   }
 }
 
-Future<void> _seekVideo(html.VideoElement v, int ms) async {
-  final target = (ms / 1000.0).clamp(0.0, math.max(0.0, v.duration.isFinite ? v.duration - 0.02 : 0.0));
-  if ((v.currentTime - target).abs() < 0.04) return;
-  final done = v.onSeeked.first.timeout(const Duration(milliseconds: 450));
-  v.currentTime = target;
-  try {
-    await done;
-  } catch (_) {}
+void _syncMediaPlayState(
+  html.MediaElement m,
+  int targetMs,
+  double playbackSpeed, {
+  bool forceSeek = false,
+}) {
+  final dur = m.duration;
+  final maxSec = dur.isFinite ? math.max(0.0, dur - 0.03) : targetMs / 1000.0;
+  final targetSec = (targetMs / 1000.0).clamp(0.0, maxSec);
+  final desiredRate = playbackSpeed.clamp(0.25, 4.0);
+  if ((m.playbackRate - desiredRate).abs() > 0.02) {
+    m.playbackRate = desiredRate;
+  }
+  if (forceSeek || (m.currentTime - targetSec).abs() > 0.35) {
+    try {
+      m.currentTime = targetSec;
+    } catch (_) {}
+  }
+  if (m.paused) {
+    m.play().catchError((_) {});
+  }
 }
 
 void _drawCover(
@@ -129,6 +167,34 @@ void _drawContain(
   ctx.drawImageScaled(src, rx, ry, rw, rh);
 }
 
+double _resolveMainClipAudioGain(VideoClip clip, VideoProject project, int playheadMs) {
+  if (!clip.isAudioDetached) {
+    return clip.isMuted ? 0.0 : clip.volume.clamp(0.0, 1.0);
+  }
+  for (final t in project.overlayTracks) {
+    if (t.detachedFromClipId == clip.id &&
+        playheadMs >= t.startTimeMs &&
+        playheadMs <= t.endTimeMs) {
+      return t.isMuted ? 0.0 : t.volume.clamp(0.0, 1.0);
+    }
+  }
+  return 0.0;
+}
+
+double _resolveOverlayAudioGain(OverlayTrackItem item, VideoProject project, int playheadMs) {
+  if (!item.isAudioDetached) {
+    return item.isMuted ? 0.0 : item.volume.clamp(0.0, 1.0);
+  }
+  for (final t in project.overlayTracks) {
+    if (t.detachedFromClipId == item.id &&
+        playheadMs >= t.startTimeMs &&
+        playheadMs <= t.endTimeMs) {
+      return t.isMuted ? 0.0 : t.volume.clamp(0.0, 1.0);
+    }
+  }
+  return 0.0;
+}
+
 Future<WebCompositeResult> renderCompositeVideoImpl({
   required VideoProject project,
   required ExportConfig config,
@@ -137,46 +203,111 @@ Future<WebCompositeResult> renderCompositeVideoImpl({
   bool Function()? isCancelled,
 }) async {
   final totalMs = math.max(500, project.totalDurationMs);
-  final width = config.preset.width > 0 ? config.preset.width : 1280;
-  final height = config.preset.height > 0 ? config.preset.height : 720;
-  final fps = config.fps.clamp(15, 60);
-  // Keep browser frame-stepping responsive & fast while preserving full multi-track fidelity
-  final frameStepMs = math.max(33, (1000 / math.min(fps, 24)).round());
+  final fastMode = config.fps <= 30;
+  final targetFps = fastMode ? math.min(config.fps, 24) : config.fps.clamp(24, 60);
+  final rawW = config.preset.width > 0 ? config.preset.width : 1280;
+  final rawH = config.preset.height > 0 ? config.preset.height : 720;
+  final scaleCap = (fastMode && rawW > 1280) ? (1280 / rawW) : 1.0;
+  final width = ((rawW * scaleCap).round() ~/ 2) * 2;
+  final height = ((rawH * scaleCap).round() ~/ 2) * 2;
 
   final canvas = html.CanvasElement(width: width, height: height);
   final ctx = canvas.context2D;
 
-  // 1. Pre-load T1 clips & T2+ overlays (videos & images)
+  // 1. Pre-load T1 clips, T2+ overlay videos/images, and standalone audio tracks in parallel
+  final uniqueMainPaths = project.clips.map((c) => c.sourcePath).toSet().toList();
   final mainVideos = <String, html.VideoElement>{};
-  for (final clip in project.clips) {
-    if (!mainVideos.containsKey(clip.sourcePath)) {
-      final v = await _loadVideo(clip.sourcePath);
-      if (v != null) mainVideos[clip.sourcePath] = v;
-    }
-  }
+  await Future.wait(uniqueMainPaths.map((p) async {
+    final v = await _loadVideo(p);
+    if (v != null) mainVideos[p] = v;
+  }));
 
   final ovVideos = <String, html.VideoElement>{};
   final ovImages = <String, html.ImageElement>{};
-  for (final item in project.overlayTracks) {
-    if (item.type == OverlayTrackType.video && !ovVideos.containsKey(item.id)) {
+  final bgAudios = <String, html.AudioElement>{};
+  await Future.wait(project.overlayTracks.map((item) async {
+    if (item.type == OverlayTrackType.video) {
       final v = await _loadVideo(item.sourcePath);
       if (v != null) ovVideos[item.id] = v;
-    } else if (item.type == OverlayTrackType.image && !ovImages.containsKey(item.id)) {
+    } else if (item.type == OverlayTrackType.image) {
       final im = await _loadImage(item.sourcePath, imageBytesByPath[item.sourcePath]);
       if (im != null) ovImages[item.id] = im;
+    } else if (item.type == OverlayTrackType.audio &&
+        item.detachedFromClipId == null &&
+        item.sourcePath.isNotEmpty) {
+      final a = await _loadAudio(item.sourcePath);
+      if (a != null) bgAudios[item.id] = a;
+    }
+  }));
+
+  // 2. Build unified Video + Mixed Audio MediaStream via Web Audio API!
+  final stream = canvas.captureStream(targetFps);
+  audio.AudioContext? audioCtx;
+  final mainGains = <String, audio.GainNode>{};
+  final ovGains = <String, audio.GainNode>{};
+  final bgGains = <String, audio.GainNode>{};
+
+  try {
+    audioCtx = audio.AudioContext();
+    await audioCtx.resume();
+    final dest = audioCtx.createMediaStreamDestination();
+
+    for (final entry in mainVideos.entries) {
+      final srcNode = audioCtx.createMediaElementSource(entry.value);
+      final gainNode = audioCtx.createGain();
+      gainNode.gain?.value = 0.0;
+      srcNode.connectNode(gainNode);
+      gainNode.connectNode(dest);
+      mainGains[entry.key] = gainNode;
+    }
+    for (final entry in ovVideos.entries) {
+      final srcNode = audioCtx.createMediaElementSource(entry.value);
+      final gainNode = audioCtx.createGain();
+      gainNode.gain?.value = 0.0;
+      srcNode.connectNode(gainNode);
+      gainNode.connectNode(dest);
+      ovGains[entry.key] = gainNode;
+    }
+    for (final entry in bgAudios.entries) {
+      final srcNode = audioCtx.createMediaElementSource(entry.value);
+      final gainNode = audioCtx.createGain();
+      gainNode.gain?.value = 0.0;
+      srcNode.connectNode(gainNode);
+      gainNode.connectNode(dest);
+      bgGains[entry.key] = gainNode;
+    }
+    final audioTracks = dest.stream?.getAudioTracks() ?? [];
+    for (final track in audioTracks) {
+      stream.addTrack(track);
+    }
+  } catch (_) {
+    // Proceed with video-only if browser blocks Web Audio in this context
+  }
+
+  // 3. Prefer native MP4 (H.264/AAC) when supported; otherwise VP8/Opus WebM with audio
+  const candidates = <({String mime, String ext})>[
+    (mime: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', ext: 'mp4'),
+    (mime: 'video/mp4', ext: 'mp4'),
+    (mime: 'video/webm;codecs=vp8,opus', ext: 'webm'),
+    (mime: 'video/webm;codecs=vp9,opus', ext: 'webm'),
+    (mime: 'video/webm', ext: 'webm'),
+  ];
+  String mimeType = 'video/webm';
+  String ext = 'webm';
+  for (final cand in candidates) {
+    if (html.MediaRecorder.isTypeSupported(cand.mime)) {
+      mimeType = cand.mime;
+      ext = cand.ext;
+      break;
     }
   }
 
-  // 2. Start MediaRecorder on canvas stream
-  final stream = canvas.captureStream(fps);
-  String mimeType = 'video/webm;codecs=vp9';
-  if (!html.MediaRecorder.isTypeSupported(mimeType)) {
-    mimeType = 'video/webm;codecs=vp8';
-  }
-  if (!html.MediaRecorder.isTypeSupported(mimeType)) {
-    mimeType = 'video/webm';
-  }
-  final recorder = html.MediaRecorder(stream, {'mimeType': mimeType});
+  final videoBitrate = width >= 1920 ? 5000000 : (width >= 1280 ? 3000000 : 1800000);
+  final recorder = html.MediaRecorder(stream, {
+    'mimeType': mimeType,
+    'videoBitsPerSecond': videoBitrate,
+    'audioBitsPerSecond': 128000,
+  });
   final chunks = <html.Blob>[];
   final stopCompleter = Completer<void>();
 
@@ -190,15 +321,15 @@ Future<WebCompositeResult> renderCompositeVideoImpl({
     if (!stopCompleter.isCompleted) stopCompleter.complete();
   });
 
-  recorder.start();
-
-  // Sort overlays ascending by trackIndex so higher tracks render cleanly on top
   final visualOverlays = project.overlayTracks
       .where((t) => t.type == OverlayTrackType.video || t.type == OverlayTrackType.image)
       .toList()
     ..sort((a, b) => a.trackIndex.compareTo(b.trackIndex));
 
-  // Precompute T1 clip timeline spans
+  final standaloneAudios = project.overlayTracks
+      .where((t) => t.type == OverlayTrackType.audio && t.detachedFromClipId == null)
+      .toList();
+
   final mainSpans = <({VideoClip clip, int startMs, int endMs})>[];
   int cursor = 0;
   for (final c in project.clips) {
@@ -207,11 +338,30 @@ Future<WebCompositeResult> renderCompositeVideoImpl({
     cursor = end;
   }
 
-  // 3. Render every frame across the full multi-track timeline
-  for (int t = 0; t <= totalMs; t += frameStepMs) {
+  // 4. Continuous real-time playback capture with synchronized multi-track audio!
+  recorder.start(250);
+  final sw = Stopwatch()..start();
+  final frameIntervalMs = (1000 / targetFps).round().clamp(16, 67);
+  String? lastMainClipId;
+  final activeOvIds = <String>{};
+  final activeBgIds = <String>{};
+
+  while (sw.elapsedMilliseconds <= totalMs) {
     if (isCancelled?.call() ?? false) {
+      for (final v in mainVideos.values) {
+        v.pause();
+      }
+      for (final v in ovVideos.values) {
+        v.pause();
+      }
+      for (final a in bgAudios.values) {
+        a.pause();
+      }
       try {
         recorder.stop();
+      } catch (_) {}
+      try {
+        await audioCtx?.close();
       } catch (_) {}
       return const WebCompositeResult(
         downloadUrl: '',
@@ -221,21 +371,33 @@ Future<WebCompositeResult> renderCompositeVideoImpl({
       );
     }
 
+    final t = sw.elapsedMilliseconds;
     ctx.save();
     ctx.filter = 'none';
     ctx.globalAlpha = 1.0;
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, width, height);
 
-    // 3a. Base T1 Clip
+    // Silence all main gains by default; activate only the active clip
+    for (final g in mainGains.values) {
+      g.gain?.value = 0.0;
+    }
+
+    // 4a. Base T1 Clip
     for (final span in mainSpans) {
       if (t >= span.startMs && t < span.endMs) {
         final v = mainVideos[span.clip.sourcePath];
         if (v != null) {
-          final offsetMs = ((t - span.startMs) * span.clip.speed).round();
-          await _seekVideo(v, span.clip.trimStartMs + offsetMs);
+          final isNewClip = lastMainClipId != span.clip.id;
+          lastMainClipId = span.clip.id;
+          final targetMs = span.clip.trimStartMs + ((t - span.startMs) * span.clip.speed).round();
+          _syncMediaPlayState(v, targetMs, span.clip.speed, forceSeek: isNewClip);
+          mainGains[span.clip.sourcePath]?.gain?.value =
+              _resolveMainClipAudioGain(span.clip, project, t);
+
           ctx.save();
-          ctx.filter = _cssFilter(span.clip.adjustments);
+          final filterStr = _cssFilter(span.clip.adjustments);
+          if (filterStr != 'none') ctx.filter = filterStr;
           if (span.clip.transitionIn == TransitionType.fade &&
               span.clip.transitionDurationMs > 0) {
             final local = t - span.startMs;
@@ -259,9 +421,11 @@ Future<WebCompositeResult> renderCompositeVideoImpl({
       }
     }
 
-    // 3b. Every active T2+ Overlay Video & Image (with scale, pan, opacity, filters, transitions, sourceStartMs!)
+    // 4b. Active T2+ Overlay Videos & Images
+    final nowActiveOv = <String>{};
     for (final item in visualOverlays) {
       if (t < item.startTimeMs || t > item.endTimeMs) continue;
+      nowActiveOv.add(item.id);
       final pose = item.sampleAt(t);
       final scale = pose.scale.clamp(0.15, 4.0);
       final dw = width * scale;
@@ -279,13 +443,16 @@ Future<WebCompositeResult> renderCompositeVideoImpl({
 
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.filter = _cssFilter(item.adjustments);
+      final ovFilter = _cssFilter(item.adjustments);
+      if (ovFilter != 'none') ctx.filter = ovFilter;
 
       if (item.type == OverlayTrackType.video) {
         final ov = ovVideos[item.id];
         if (ov != null) {
+          final isEntering = !activeOvIds.contains(item.id);
           final srcMs = item.sourceStartMs + ((t - item.startTimeMs) * item.speed).round();
-          await _seekVideo(ov, srcMs);
+          _syncMediaPlayState(ov, srcMs, item.speed, forceSeek: isEntering);
+          ovGains[item.id]?.gain?.value = _resolveOverlayAudioGain(item, project, t);
           _drawCover(ctx, ov, ov.videoWidth.toDouble(), ov.videoHeight.toDouble(), dx, dy, dw, dh);
         }
       } else {
@@ -297,7 +464,39 @@ Future<WebCompositeResult> renderCompositeVideoImpl({
       ctx.restore();
     }
 
-    // 3c. Every active Text Overlay
+    for (final oldId in activeOvIds) {
+      if (!nowActiveOv.contains(oldId)) {
+        ovVideos[oldId]?.pause();
+        ovGains[oldId]?.gain?.value = 0.0;
+      }
+    }
+    activeOvIds
+      ..clear()
+      ..addAll(nowActiveOv);
+
+    // 4c. Standalone imported Audio / BGM tracks
+    final nowActiveBg = <String>{};
+    for (final item in standaloneAudios) {
+      if (t < item.startTimeMs || t > item.endTimeMs) continue;
+      final a = bgAudios[item.id];
+      if (a == null) continue;
+      nowActiveBg.add(item.id);
+      final isEntering = !activeBgIds.contains(item.id);
+      final srcMs = item.sourceStartMs + ((t - item.startTimeMs) * item.speed).round();
+      _syncMediaPlayState(a, srcMs, item.speed, forceSeek: isEntering);
+      bgGains[item.id]?.gain?.value = item.isMuted ? 0.0 : item.volume.clamp(0.0, 1.0);
+    }
+    for (final oldId in activeBgIds) {
+      if (!nowActiveBg.contains(oldId)) {
+        bgAudios[oldId]?.pause();
+        bgGains[oldId]?.gain?.value = 0.0;
+      }
+    }
+    activeBgIds
+      ..clear()
+      ..addAll(nowActiveBg);
+
+    // 4d. Active Text Overlays
     for (final ov in project.overlays) {
       if (t < ov.startTimeMs || t > ov.endTimeMs) continue;
       ctx.save();
@@ -319,19 +518,29 @@ Future<WebCompositeResult> renderCompositeVideoImpl({
 
     ctx.restore();
     onProgress((t / totalMs).clamp(0.0, 0.99));
-    // Yield briefly so MediaRecorder encodes each rendered frame smoothly
-    await Future<void>.delayed(Duration(milliseconds: frameStepMs));
+    await Future<void>.delayed(Duration(milliseconds: frameIntervalMs));
   }
 
+  for (final v in mainVideos.values) {
+    v.pause();
+  }
+  for (final v in ovVideos.values) {
+    v.pause();
+  }
+  for (final a in bgAudios.values) {
+    a.pause();
+  }
   recorder.stop();
-  await stopCompleter.future.timeout(const Duration(seconds: 5), onTimeout: () {});
+  await stopCompleter.future.timeout(const Duration(seconds: 4), onTimeout: () {});
+  try {
+    await audioCtx?.close();
+  } catch (_) {}
   onProgress(1.0);
 
   final blob = html.Blob(chunks, mimeType);
   final downloadUrl = html.Url.createObjectUrlFromBlob(blob);
-  final fileName = 'cutcraft_${config.preset.id}_${fps}fps.webm';
+  final fileName = 'cutcraft_${config.preset.id}_${targetFps}fps.$ext';
 
-  // Auto-trigger browser download
   final anchor = html.AnchorElement(href: downloadUrl)
     ..setAttribute('download', fileName)
     ..style.display = 'none';
