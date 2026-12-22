@@ -126,6 +126,22 @@ class VideoEnginePlugin(
             "getCacheDir" -> {
                 result.success(context.cacheDir.absolutePath)
             }
+            "getCacheSizeBytes" -> {
+                worker.execute {
+                    val bytes = folderSize(context.cacheDir) + folderSize(context.externalCacheDir)
+                    mainHandler.post { result.success(bytes) }
+                }
+            }
+            "clearAppCache" -> {
+                worker.execute {
+                    val before = folderSize(context.cacheDir) + folderSize(context.externalCacheDir)
+                    clearDirContents(context.cacheDir)
+                    clearDirContents(context.externalCacheDir)
+                    val after = folderSize(context.cacheDir) + folderSize(context.externalCacheDir)
+                    val freed = (before - after).coerceAtLeast(0L)
+                    mainHandler.post { result.success(freed) }
+                }
+            }
             "installApk" -> {
                 val apkPath = call.argument<String>("path")
                 if (apkPath.isNullOrEmpty()) {
@@ -505,6 +521,29 @@ class VideoEnginePlugin(
                     "errorMessage" to error,
                 )
             )
+        }
+    }
+
+    private fun folderSize(dir: File?): Long {
+        if (dir == null || !dir.exists()) return 0L
+        var sum = 0L
+        dir.listFiles()?.forEach { child ->
+            sum += if (child.isDirectory) folderSize(child) else child.length()
+        }
+        return sum
+    }
+
+    private fun clearDirContents(dir: File?) {
+        if (dir == null || !dir.exists()) return
+        dir.listFiles()?.forEach { child ->
+            runCatching {
+                if (child.isDirectory) {
+                    clearDirContents(child)
+                    child.delete()
+                } else {
+                    child.delete()
+                }
+            }
         }
     }
 }

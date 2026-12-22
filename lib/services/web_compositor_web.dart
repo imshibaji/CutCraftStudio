@@ -242,6 +242,7 @@ Future<WebCompositeResult> renderCompositeVideoImpl({
   required Map<String, Uint8List> imageBytesByPath,
   required void Function(double progress) onProgress,
   bool Function()? isCancelled,
+  String? customFileName,
 }) async {
   final totalMs = math.max(500, project.totalDurationMs);
   final fastMode = config.fps <= 30;
@@ -580,7 +581,10 @@ Future<WebCompositeResult> renderCompositeVideoImpl({
 
   final blob = html.Blob(chunks, mimeType);
   final downloadUrl = html.Url.createObjectUrlFromBlob(blob);
-  final fileName = 'cutcraft_${config.preset.id}_${targetFps}fps.$ext';
+  final rawName = (customFileName ?? '').trim().replaceAll(RegExp(r'[^A-Za-z0-9_\- ]'), '_');
+  final seq = (DateTime.now().millisecondsSinceEpoch % 10000000).toString().padLeft(7, '0');
+  final baseName = rawName.isNotEmpty ? rawName : 'VDP_$seq';
+  final fileName = '$baseName.$ext';
 
   final anchor = html.AnchorElement(href: downloadUrl)
     ..setAttribute('download', fileName)

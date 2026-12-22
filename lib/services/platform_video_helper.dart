@@ -9,8 +9,11 @@ abstract class PlatformVideoHelper {
   static bool get isMobile => isMobileImpl();
   static bool get supportsFileExportPath => supportsFileExportPathImpl();
 
-  static Future<String> createExportOutputPath(String presetId) =>
-      createExportOutputPathImpl(presetId);
+  static Future<String> createExportOutputPath(
+    String presetId, {
+    String? customFileName,
+  }) =>
+      createExportOutputPathImpl(presetId, customFileName: customFileName);
 
   static bool localFileExists(String path) => localFileExistsImpl(path);
 }

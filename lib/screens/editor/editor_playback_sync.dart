@@ -108,8 +108,18 @@ extension _EditorPlaybackSyncExt on _EditorScreenState {
       final localMs = (item.sourceStartMs + (playhead - item.startTimeMs))
           .clamp(0, vc.value.duration.inMilliseconds);
       final drift = (vc.value.position.inMilliseconds - localMs).abs();
-      if (forceSeek || drift > 350) {
-        vc.seekTo(Duration(milliseconds: localMs));
+      final now = DateTime.now();
+      final lastSeek = _lastOverlaySeekAt[item.id] ?? DateTime.fromMillisecondsSinceEpoch(0);
+      final canSeek = !_overlaySeeking.contains(item.id) &&
+          (forceSeek
+              ? now.difference(lastSeek).inMilliseconds > 85
+              : now.difference(lastSeek).inMilliseconds > 320);
+      if (canSeek && (forceSeek ? drift > 45 : drift > 550)) {
+        _overlaySeeking.add(item.id);
+        _lastOverlaySeekAt[item.id] = now;
+        vc.seekTo(Duration(milliseconds: localMs)).whenComplete(() {
+          _overlaySeeking.remove(item.id);
+        });
       }
       if (shouldPlay && !vc.value.isPlaying) {
         vc.play();
@@ -294,11 +304,23 @@ extension _EditorPlaybackSyncExt on _EditorScreenState {
     if ((vc.value.playbackSpeed - targetSpeed).abs() > 0.01) {
       vc.setPlaybackSpeed(targetSpeed);
     }
-    // Apply TRUE speed-independent Audio DSP (pitch shift, 5-band EQ, echo, reverb, ring-mod, compressor)
-    WebAudioDspService.apply(
-      dsp: clip.audioDsp,
-      effectivePitchSemitones: _resolveEffectivePitchSemitones(clip),
-    );
+    // Apply Audio DSP only when clip/effect/DSP actually changes (avoids per-frame overhead on mobile)
+    final effPitch = _resolveEffectivePitchSemitones(clip);
+    final d = clip.audioDsp;
+    final dspKey = '${clip.id}|${clip.audioEffect.name}|${effPitch.toStringAsFixed(2)}|'
+        '${d.eqPreset}|${d.eq60Hz.toStringAsFixed(1)}|${d.eq230Hz.toStringAsFixed(1)}|'
+        '${d.eq910Hz.toStringAsFixed(1)}|${d.eq3600Hz.toStringAsFixed(1)}|${d.eq14000Hz.toStringAsFixed(1)}|'
+        '${d.reverbMix.toStringAsFixed(2)}|${d.reverbRoomSize.toStringAsFixed(2)}|${d.reverbDamping.toStringAsFixed(2)}|'
+        '${d.echoMix.toStringAsFixed(2)}|${d.echoDelayMs}|${d.echoFeedback.toStringAsFixed(2)}|'
+        '${d.compressorThresholdDb.toStringAsFixed(1)}|${d.compressorRatio.toStringAsFixed(2)}|'
+        '${d.noiseGateDb.toStringAsFixed(1)}|${d.modulationMix.toStringAsFixed(2)}';
+    if (dspKey != _lastDspSyncKey) {
+      _lastDspSyncKey = dspKey;
+      WebAudioDspService.apply(
+        dsp: clip.audioDsp,
+        effectivePitchSemitones: effPitch,
+      );
+    }
     double targetVol;
     if (clip.isAudioDetached && project != null) {
       final atMs = playheadMs ?? 0;
@@ -444,7 +466,7 @@ extension _EditorPlaybackSyncExt on _EditorScreenState {
         }
 
         final timelineMs = editor.mapSourceToTimeline(_playingClipIndex, rawSourceMs);
-        editor.setPlayhead(timelineMs);
+        editor.setPlayhead(timelineMs, throttle: true);
         _syncControllerToClip(controller, currentClip, project: project, playheadMs: timelineMs);
         _syncOverlayPlayback(editor);
       });

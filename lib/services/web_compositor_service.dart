@@ -31,6 +31,7 @@ class WebCompositorService {
     required Map<String, Uint8List> imageBytesByPath,
     required void Function(double progress) onProgress,
     bool Function()? isCancelled,
+    String? customFileName,
   }) =>
       impl.renderCompositeVideoImpl(
         project: project,
@@ -38,5 +39,6 @@ class WebCompositorService {
         imageBytesByPath: imageBytesByPath,
         onProgress: onProgress,
         isCancelled: isCancelled,
+        customFileName: customFileName,
       );
 }

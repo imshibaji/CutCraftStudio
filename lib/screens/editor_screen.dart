@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:async';
 import '../services/audio_picker_service.dart';
+import '../services/cache_manager_service.dart';
 import '../services/keep_awake_service.dart';
 import '../services/media_picker_service.dart';
 import 'package:flutter/material.dart';
@@ -59,6 +60,27 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
   final ScrollController _toolbarScrollCtrl = ScrollController();
   final Map<String, VideoPlayerController> _overlayVideoControllers = {};
   final Set<String> _initializingOverlays = {};
+  final Set<String> _overlaySeeking = {};
+  final Map<String, DateTime> _lastOverlaySeekAt = {};
+  String _lastDspSyncKey = '';
+  bool _clearingCache = false;
+
+  Future<void> _clearCacheWithToast(EditorController editor) async {
+    if (_clearingCache) return;
+    _updateState(() => _clearingCache = true);
+    editor.clearMemoryCaches();
+    final res = await CacheManagerService.clearAllCaches();
+    if (!mounted) return;
+    _updateState(() => _clearingCache = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Cache cleared! ${CacheManagerService.formatBytes(res.freedBytes)} freed.',
+        ),
+        duration: const Duration(seconds: 2),
+      ),
+    );
+  }
 
 
   Future<void> _saveProjectWithToast(EditorController editor) async {
@@ -218,6 +240,17 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
         ),
         actions: [
+          IconButton(
+            tooltip: 'Clear Cache',
+            onPressed: _clearingCache ? null : () => _clearCacheWithToast(editor),
+            icon: _clearingCache
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.cleaning_services_rounded),
+          ),
           IconButton(
             tooltip: 'Save Project (Ctrl+S)',
             onPressed: () => _saveProjectWithToast(editor),

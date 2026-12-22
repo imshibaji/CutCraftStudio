@@ -10,6 +10,7 @@ Future<WebCompositeResult> renderCompositeVideoImpl({
   required Map<String, Uint8List> imageBytesByPath,
   required void Function(double progress) onProgress,
   bool Function()? isCancelled,
+  String? customFileName,
 }) async {
   return const WebCompositeResult(
     downloadUrl: '',

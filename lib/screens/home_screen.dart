@@ -7,6 +7,7 @@ import '../config/app_meta.dart';
 import '../controllers/editor_controller.dart';
 import '../models/timeline_models.dart';
 import '../services/auto_update_service.dart';
+import '../services/cache_manager_service.dart';
 import '../services/media_picker_service.dart';
 import '../theme/editor_theme.dart';
 import '../widgets/background_export_bar.dart';
@@ -28,6 +29,7 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _openingProjectId;
   UpdateInfo? _availableUpdate;
   bool _checkingUpdate = false;
+  bool _clearingCache = false;
   Timer? _updateTimer;
   String? _promptedVersion;
 
@@ -81,6 +83,33 @@ class _HomeScreenState extends State<HomeScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Clear Cache',
+            onPressed: _clearingCache
+                ? null
+                : () async {
+                    _updateState(() => _clearingCache = true);
+                    controller.clearMemoryCaches();
+                    final res = await CacheManagerService.clearAllCaches();
+                    if (!context.mounted) return;
+                    _updateState(() => _clearingCache = false);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'Cache cleared! ${CacheManagerService.formatBytes(res.freedBytes)} freed.',
+                        ),
+                        duration: const Duration(seconds: 2),
+                      ),
+                    );
+                  },
+            icon: _clearingCache
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.cleaning_services_rounded, size: 19),
+          ),
           if (_availableUpdate != null)
             TextButton.icon(
               onPressed: () => _showUpdateDialog(_availableUpdate!),

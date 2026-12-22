@@ -203,9 +203,12 @@ class VideoEngineChannel {
   Future<String> exportVideo({
     required VideoProject project,
     required ExportConfig config,
+    String? customFileName,
   }) async {
-    final outputPath =
-        await PlatformVideoHelper.createExportOutputPath(config.preset.id);
+    final outputPath = await PlatformVideoHelper.createExportOutputPath(
+      config.preset.id,
+      customFileName: customFileName,
+    );
 
     if (kIsWeb || !PlatformVideoHelper.isMobile) {
       return outputPath;

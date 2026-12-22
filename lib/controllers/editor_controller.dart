@@ -562,9 +562,51 @@ class EditorController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void setPlayhead(int ms) {
+  DateTime _lastPlayheadNotifyAt = DateTime.fromMillisecondsSinceEpoch(0);
+  String _exportCustomFileName = '';
+
+  String get exportCustomFileName => _exportCustomFileName;
+
+  void setExportCustomFileName(String name) {
+    _exportCustomFileName = name;
+  }
+
+  String generateDefaultExportBaseName() {
+    final seq = (DateTime.now().millisecondsSinceEpoch % 10000000).toString().padLeft(7, '0');
+    return 'VDP_$seq';
+  }
+
+  String get resolvedExportBaseName {
+    final cleaned = _exportCustomFileName
+        .trim()
+        .replaceAll(RegExp(r'\.(mp4|mov|webm)$', caseSensitive: false), '')
+        .replaceAll(RegExp(r'[^A-Za-z0-9_\- ]'), '_')
+        .trim();
+    return cleaned.isNotEmpty ? cleaned : generateDefaultExportBaseName();
+  }
+
+  /// Frees cached thumbnails/waveforms in RAM without touching project edits.
+  void clearMemoryCaches() {
+    _sourceThumbnails.clear();
+    _overlayThumbnails.clear();
+    _overlayWaveforms.clear();
+    notifyListeners();
+  }
+
+  void setPlayhead(int ms, {bool throttle = false}) {
     final maxMs = _currentProject?.totalDurationMs ?? 0;
-    _playheadMs = ms.clamp(0, maxMs);
+    final clamped = ms.clamp(0, maxMs);
+    if (throttle) {
+      final now = DateTime.now();
+      final elapsedMs = now.difference(_lastPlayheadNotifyAt).inMilliseconds;
+      final atEdge = clamped == 0 || clamped == maxMs;
+      if (!atEdge && elapsedMs < 40 && (clamped - _playheadMs).abs() < 55) {
+        _playheadMs = clamped;
+        return;
+      }
+      _lastPlayheadNotifyAt = now;
+    }
+    _playheadMs = clamped;
     notifyListeners();
   }
 
@@ -2964,7 +3006,11 @@ class EditorController extends ChangeNotifier {
     });
 
     try {
-      final path = await _engine.exportVideo(project: project, config: config);
+      final path = await _engine.exportVideo(
+        project: project,
+        config: config,
+        customFileName: resolvedExportBaseName,
+      );
       _exportedFilePath ??= path;
     } catch (e) {
       _exportState = ExportState.error;
@@ -2985,6 +3031,7 @@ class EditorController extends ChangeNotifier {
           config: config,
           imageBytesByPath: _mediaImageBytes,
           isCancelled: () => _exportCancelRequested,
+          customFileName: resolvedExportBaseName,
           onProgress: (p) {
             _exportProgress = p.clamp(0.0, 1.0);
             notifyListeners();
@@ -3010,7 +3057,7 @@ class EditorController extends ChangeNotifier {
       _exportProgress = (_exportProgress + 0.05).clamp(0.0, 1.0);
       if (_exportProgress >= 1.0) {
         timer.cancel();
-        final outName = 'cutcraft_${config.preset.id}_${config.fps}fps.mp4';
+        final outName = '$resolvedExportBaseName.mp4';
         _exportState = ExportState.completed;
         _exportedFilePath = 'Downloads/$outName';
       }

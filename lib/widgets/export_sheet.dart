@@ -94,6 +94,40 @@ class ExportSheet extends StatelessWidget {
                 ),
               ] else ...[
                 const Text(
+                  'File Name (Optional)',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: EditorTheme.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextFormField(
+                  initialValue: controller.exportCustomFileName,
+                  onChanged: controller.setExportCustomFileName,
+                  style: const TextStyle(fontSize: 13.5),
+                  decoration: InputDecoration(
+                    hintText: 'VDP_<number> (auto if empty)',
+                    suffixText: '.mp4',
+                    filled: true,
+                    fillColor: EditorTheme.surfaceElevated,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: EditorTheme.border),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: EditorTheme.border),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: const BorderSide(color: EditorTheme.accent),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Text(
                   'Resolution (144p → 4K)',
                   style: TextStyle(
                     fontSize: 13,

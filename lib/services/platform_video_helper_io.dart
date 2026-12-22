@@ -17,14 +17,25 @@ bool isMobileImpl() => Platform.isAndroid || Platform.isIOS;
 
 bool supportsFileExportPathImpl() => true;
 
-Future<String> createExportOutputPathImpl(String presetId) async {
+String _sanitizeName(String? raw) {
+  final trimmed = (raw ?? '').trim().replaceAll(RegExp(r'\.(mp4|mov|webm)$', caseSensitive: false), '');
+  final cleaned = trimmed.replaceAll(RegExp(r'[^A-Za-z0-9_\- ]'), '_').trim();
+  if (cleaned.isNotEmpty) return cleaned;
+  final seq = (DateTime.now().millisecondsSinceEpoch % 10000000).toString().padLeft(7, '0');
+  return 'VDP_$seq';
+}
+
+Future<String> createExportOutputPathImpl(
+  String presetId, {
+  String? customFileName,
+}) async {
   final dir = await getApplicationDocumentsDirectory();
   final exportsDir = Directory('${dir.path}/exports');
   if (!exportsDir.existsSync()) {
     exportsDir.createSync(recursive: true);
   }
-  final timestamp = DateTime.now().millisecondsSinceEpoch;
-  return '${exportsDir.path}/cutcraft_${presetId}_$timestamp.mp4';
+  final base = _sanitizeName(customFileName);
+  return '${exportsDir.path}/$base.mp4';
 }
 
 bool localFileExistsImpl(String path) => File(path).existsSync();
