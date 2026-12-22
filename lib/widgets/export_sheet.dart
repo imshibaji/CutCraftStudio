@@ -94,7 +94,7 @@ class ExportSheet extends StatelessWidget {
                 ),
               ] else ...[
                 const Text(
-                  'Resolution (240p → 4K)',
+                  'Resolution (144p → 4K)',
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,

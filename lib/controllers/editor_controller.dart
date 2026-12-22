@@ -12,6 +12,32 @@ import '../services/video_engine_channel.dart';
 
 enum ExportState { idle, exporting, completed, cancelled, error }
 
+class SilenceSegment {
+  const SilenceSegment({
+    required this.startMs,
+    required this.endMs,
+  });
+
+  final int startMs;
+  final int endMs;
+
+  int get durationMs => (endMs - startMs).clamp(0, 1 << 30);
+}
+
+class SoundPatternMatch {
+  const SoundPatternMatch({
+    required this.startMs,
+    required this.endMs,
+    required this.label,
+    required this.reason,
+  });
+
+  final int startMs;
+  final int endMs;
+  final String label;
+  final String reason;
+}
+
 class EditorController extends ChangeNotifier {
   DateTime? _lastAutoSavedAt;
   bool _isAutoSaving = false;
@@ -784,6 +810,387 @@ class EditorController extends ChangeNotifier {
 
   bool get canDeleteSelectedClip =>
       (_currentProject?.clips.length ?? 0) > 1;
+
+  /// Detects silent audio intervals across T1 video clips using the normalized
+  /// audio waveform envelope (`0.0..1.0`). Returns timeline-relative ranges.
+  List<SilenceSegment> detectSilences({
+    double threshold = 0.16,
+    int minDurationMs = 500,
+    int paddingMs = 80,
+  }) {
+    final p = _currentProject;
+    if (p == null || p.clips.isEmpty || _audioWaveform.isEmpty) {
+      return const [];
+    }
+
+    final results = <SilenceSegment>[];
+    final binCount = _audioWaveform.length;
+    int timelineElapsed = 0;
+
+    for (final clip in p.clips) {
+      final clipEffDur = clip.effectiveDurationMs;
+      final sourceDur = clip.sourceDurationMs;
+      if (sourceDur <= 0 || clipEffDur <= 0) {
+        timelineElapsed += clipEffDur;
+        continue;
+      }
+
+      final binSourceMs = sourceDur / binCount;
+      int? rawSilentStartTimeline;
+      int? rawSilentEndTimeline;
+
+      for (int i = 0; i < binCount; i++) {
+        final binSrcStart = i * binSourceMs;
+        final binSrcEnd = (i + 1) * binSourceMs;
+        if (binSrcEnd <= clip.trimStartMs) continue;
+        if (binSrcStart >= clip.trimEndMs) break;
+
+        final clampedSrcStart = binSrcStart.clamp(
+          clip.trimStartMs.toDouble(),
+          clip.trimEndMs.toDouble(),
+        );
+        final clampedSrcEnd = binSrcEnd.clamp(
+          clip.trimStartMs.toDouble(),
+          clip.trimEndMs.toDouble(),
+        );
+
+        final segTimelineStart =
+            timelineElapsed + ((clampedSrcStart - clip.trimStartMs) / clip.speed).round();
+        final segTimelineEnd =
+            timelineElapsed + ((clampedSrcEnd - clip.trimStartMs) / clip.speed).round();
+
+        final isQuiet = _audioWaveform[i] <= threshold;
+        if (isQuiet) {
+          rawSilentStartTimeline ??= segTimelineStart;
+          rawSilentEndTimeline = segTimelineEnd;
+        } else if (rawSilentStartTimeline != null && rawSilentEndTimeline != null) {
+          final paddedStart = rawSilentStartTimeline + paddingMs;
+          final paddedEnd = rawSilentEndTimeline - paddingMs;
+          if (paddedEnd - paddedStart >= minDurationMs) {
+            results.add(SilenceSegment(startMs: paddedStart, endMs: paddedEnd));
+          }
+          rawSilentStartTimeline = null;
+          rawSilentEndTimeline = null;
+        }
+      }
+
+      if (rawSilentStartTimeline != null && rawSilentEndTimeline != null) {
+        final paddedStart = rawSilentStartTimeline + paddingMs;
+        final paddedEnd = rawSilentEndTimeline - paddingMs;
+        if (paddedEnd - paddedStart >= minDurationMs) {
+          results.add(SilenceSegment(startMs: paddedStart, endMs: paddedEnd));
+        }
+      }
+
+      timelineElapsed += clipEffDur;
+    }
+
+    return results;
+  }
+
+  /// Detects unwanted sound patterns locally from the audio waveform envelope:
+  /// - Loud spikes (cough/shout/pop above [spikeThreshold])
+  /// - Sharp transients (clap/click/mic bump with sudden jump between bins)
+  /// - Soft sustained hum/mumble (low-mid band below 0.28 above 0.08)
+  List<SoundPatternMatch> detectSoundPatterns({
+    bool detectLoudSpikes = true,
+    bool detectSharpTransients = true,
+    bool detectSoftHum = false,
+    double spikeThreshold = 0.72,
+    int paddingMs = 80,
+  }) {
+    final p = _currentProject;
+    if (p == null || p.clips.isEmpty || _audioWaveform.isEmpty) {
+      return const [];
+    }
+
+    final matches = <SoundPatternMatch>[];
+    final binCount = _audioWaveform.length;
+    int timelineElapsed = 0;
+
+    for (final clip in p.clips) {
+      final clipEffDur = clip.effectiveDurationMs;
+      final sourceDur = clip.sourceDurationMs;
+      if (sourceDur <= 0 || clipEffDur <= 0) {
+        timelineElapsed += clipEffDur;
+        continue;
+      }
+
+      final binSourceMs = sourceDur / binCount;
+      double? prevAmp;
+      int? humStart;
+      int? humEnd;
+
+      for (int i = 0; i < binCount; i++) {
+        final binSrcStart = i * binSourceMs;
+        final binSrcEnd = (i + 1) * binSourceMs;
+        if (binSrcEnd <= clip.trimStartMs) {
+          prevAmp = _audioWaveform[i];
+          continue;
+        }
+        if (binSrcStart >= clip.trimEndMs) break;
+
+        final clampedSrcStart = binSrcStart.clamp(
+          clip.trimStartMs.toDouble(),
+          clip.trimEndMs.toDouble(),
+        );
+        final clampedSrcEnd = binSrcEnd.clamp(
+          clip.trimStartMs.toDouble(),
+          clip.trimEndMs.toDouble(),
+        );
+
+        final segStart =
+            timelineElapsed + ((clampedSrcStart - clip.trimStartMs) / clip.speed).round();
+        final segEnd =
+            timelineElapsed + ((clampedSrcEnd - clip.trimStartMs) / clip.speed).round();
+        final amp = _audioWaveform[i];
+
+        if (detectLoudSpikes && amp >= spikeThreshold) {
+          final start = (segStart - paddingMs).clamp(timelineElapsed, timelineElapsed + clipEffDur);
+          final end = (segEnd + paddingMs).clamp(start + 120, timelineElapsed + clipEffDur);
+          matches.add(
+            SoundPatternMatch(
+              startMs: start,
+              endMs: end,
+              label: 'Loud Spike / Cough',
+              reason: 'Peak ${(amp * 100).round()}% >= ${(spikeThreshold * 100).round()}%',
+            ),
+          );
+        } else if (detectSharpTransients &&
+            prevAmp != null &&
+            (amp - prevAmp) >= 0.34 &&
+            amp >= (spikeThreshold * 0.72)) {
+          final start = (segStart - paddingMs).clamp(timelineElapsed, timelineElapsed + clipEffDur);
+          final end = (segEnd + paddingMs).clamp(start + 120, timelineElapsed + clipEffDur);
+          matches.add(
+            SoundPatternMatch(
+              startMs: start,
+              endMs: end,
+              label: 'Clap / Click / Bump',
+              reason: 'Sharp jump +${((amp - prevAmp) * 100).round()}%',
+            ),
+          );
+        }
+
+        if (detectSoftHum && amp >= 0.08 && amp <= 0.26) {
+          humStart ??= segStart;
+          humEnd = segEnd;
+        } else if (humStart != null && humEnd != null) {
+          if (humEnd - humStart >= 450) {
+            matches.add(
+              SoundPatternMatch(
+                startMs: humStart,
+                endMs: humEnd,
+                label: 'Soft Hum / Mumble',
+                reason: 'Low sustained noise',
+              ),
+            );
+          }
+          humStart = null;
+          humEnd = null;
+        }
+
+        prevAmp = amp;
+      }
+
+      if (humStart != null && humEnd != null && humEnd - humStart >= 450) {
+        matches.add(
+          SoundPatternMatch(
+            startMs: humStart,
+            endMs: humEnd,
+            label: 'Soft Hum / Mumble',
+            reason: 'Low sustained noise',
+          ),
+        );
+      }
+
+      timelineElapsed += clipEffDur;
+    }
+
+    matches.sort((a, b) => a.startMs.compareTo(b.startMs));
+    return matches;
+  }
+
+  /// Ripple-deletes all approved [segments] from T1 clips in a single undoable
+  /// commit. Preserves sourceStart/trim continuity, FX, speed, and auto-saves.
+  int removeSilenceSegments(List<SilenceSegment> segments) {
+    final p = _currentProject;
+    if (p == null || p.clips.isEmpty || segments.isEmpty || isTrackLocked(1)) {
+      return 0;
+    }
+
+    // Sort & merge overlapping silence ranges
+    final sorted = List<SilenceSegment>.from(segments)
+      ..sort((a, b) => a.startMs.compareTo(b.startMs));
+    final merged = <SilenceSegment>[];
+    for (final seg in sorted) {
+      if (seg.endMs <= seg.startMs) continue;
+      if (merged.isEmpty || seg.startMs > merged.last.endMs) {
+        merged.add(seg);
+      } else {
+        final prev = merged.removeLast();
+        merged.add(
+          SilenceSegment(
+            startMs: prev.startMs,
+            endMs: seg.endMs > prev.endMs ? seg.endMs : prev.endMs,
+          ),
+        );
+      }
+    }
+    if (merged.isEmpty) return 0;
+
+    final nextClips = <VideoClip>[];
+    int timelineElapsed = 0;
+
+    for (final clip in p.clips) {
+      final clipStart = timelineElapsed;
+      final clipEnd = timelineElapsed + clip.effectiveDurationMs;
+
+      // Gather silent intervals overlapping this clip
+      int cursor = clipStart;
+      bool isFirstPiece = true;
+      for (final seg in merged) {
+        if (seg.endMs <= clipStart) continue;
+        if (seg.startMs >= clipEnd) break;
+
+        final cutStart = seg.startMs.clamp(clipStart, clipEnd);
+        final cutEnd = seg.endMs.clamp(clipStart, clipEnd);
+
+        if (cutStart > cursor) {
+          final keepStartSrc =
+              clip.trimStartMs + ((cursor - clipStart) * clip.speed).round();
+          final keepEndSrc =
+              clip.trimStartMs + ((cutStart - clipStart) * clip.speed).round();
+          if (keepEndSrc - keepStartSrc >= 100) {
+            nextClips.add(
+              VideoClip(
+                id: _uuid.v4(),
+                sourcePath: clip.sourcePath,
+                sourceDurationMs: clip.sourceDurationMs,
+                trimStartMs: keepStartSrc,
+                trimEndMs: keepEndSrc,
+                speed: clip.speed,
+                volume: clip.volume,
+                isMuted: clip.isMuted,
+                audioEffect: clip.audioEffect,
+                denoiseStrength: clip.denoiseStrength,
+                transitionIn: isFirstPiece ? clip.transitionIn : TransitionType.none,
+                transitionDurationMs: clip.transitionDurationMs,
+                adjustments: clip.adjustments,
+                audioDsp: clip.audioDsp,
+                chromaKey: clip.chromaKey,
+                isAudioDetached: clip.isAudioDetached,
+              ),
+            );
+            isFirstPiece = false;
+          }
+        }
+        if (cutEnd > cursor) {
+          cursor = cutEnd;
+        }
+      }
+
+      if (cursor < clipEnd) {
+        final keepStartSrc =
+            clip.trimStartMs + ((cursor - clipStart) * clip.speed).round();
+        final keepEndSrc = clip.trimEndMs;
+        if (keepEndSrc - keepStartSrc >= 100) {
+          nextClips.add(
+            VideoClip(
+              id: _uuid.v4(),
+              sourcePath: clip.sourcePath,
+              sourceDurationMs: clip.sourceDurationMs,
+              trimStartMs: keepStartSrc,
+              trimEndMs: keepEndSrc,
+              speed: clip.speed,
+              volume: clip.volume,
+              isMuted: clip.isMuted,
+              audioEffect: clip.audioEffect,
+              denoiseStrength: clip.denoiseStrength,
+              transitionIn: isFirstPiece ? clip.transitionIn : TransitionType.none,
+              transitionDurationMs: clip.transitionDurationMs,
+              adjustments: clip.adjustments,
+              audioDsp: clip.audioDsp,
+              chromaKey: clip.chromaKey,
+              isAudioDetached: clip.isAudioDetached,
+            ),
+          );
+        }
+      }
+
+      timelineElapsed = clipEnd;
+    }
+
+    // Never leave the project completely empty
+    if (nextClips.isEmpty) {
+      nextClips.add(p.clips.first);
+      return 0;
+    }
+
+    _selectedClipIndex = _selectedClipIndex.clamp(0, nextClips.length - 1);
+    _commitProject(p.copyWith(clips: nextClips));
+    final maxMs = _currentProject?.totalDurationMs ?? 0;
+    _playheadMs = _playheadMs.clamp(0, maxMs);
+    notifyListeners();
+    return merged.length;
+  }
+
+  MaskOverlay? addMaskOverlay({
+    MaskEffectType effectType = MaskEffectType.blur,
+  }) {
+    final p = _currentProject;
+    if (p == null) return null;
+    final total = p.totalDurationMs;
+    final start = _playheadMs.clamp(0, total > 500 ? total - 500 : 0);
+    final end = (start + 4000).clamp(start + 500, total > 500 ? total : 4000);
+    final mask = MaskOverlay(
+      id: _uuid.v4(),
+      startTimeMs: start,
+      endTimeMs: end,
+      effectType: effectType,
+    );
+    _commitProject(p.copyWith(masks: [...p.masks, mask]));
+    return mask;
+  }
+
+  void updateMaskOverlay(MaskOverlay updated) {
+    final p = _currentProject;
+    if (p == null) return;
+    final next = p.masks.map((m) => m.id == updated.id ? updated : m).toList();
+    _currentProject = p.copyWith(masks: next);
+    notifyListeners();
+  }
+
+  void addOrUpdateMaskKeyframe(String maskId) {
+    final p = _currentProject;
+    if (p == null) return;
+    final idx = p.masks.indexWhere((m) => m.id == maskId);
+    if (idx < 0) return;
+    final mask = p.masks[idx];
+    final current = mask.sampleAt(_playheadMs);
+    final nextKf = MaskKeyframe(
+      timeMs: _playheadMs,
+      xRatio: mask.keyframes.isEmpty ? mask.xRatio : current.xRatio,
+      yRatio: mask.keyframes.isEmpty ? mask.yRatio : current.yRatio,
+      widthRatio: mask.keyframes.isEmpty ? mask.widthRatio : current.widthRatio,
+      heightRatio: mask.keyframes.isEmpty ? mask.heightRatio : current.heightRatio,
+    );
+    final nextList = List<MaskKeyframe>.from(mask.keyframes)
+      ..removeWhere((k) => (k.timeMs - _playheadMs).abs() <= 80)
+      ..add(nextKf)
+      ..sort((a, b) => a.timeMs.compareTo(b.timeMs));
+    final nextMasks = List<MaskOverlay>.from(p.masks);
+    nextMasks[idx] = mask.copyWith(keyframes: nextList);
+    _commitProject(p.copyWith(masks: nextMasks));
+  }
+
+  void removeMaskOverlay(String maskId) {
+    final p = _currentProject;
+    if (p == null) return;
+    _commitProject(
+      p.copyWith(masks: p.masks.where((m) => m.id != maskId).toList()),
+    );
+  }
 
   void addTextOverlay(String text) {
     final p = _currentProject;

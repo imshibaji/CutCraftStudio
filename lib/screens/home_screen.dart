@@ -10,6 +10,10 @@ import '../theme/editor_theme.dart';
 import '../widgets/background_export_bar.dart';
 import 'editor_screen.dart';
 
+
+part 'home/home_update_dialog.dart';
+part 'home/home_actions.dart';
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -29,153 +33,9 @@ class _HomeScreenState extends State<HomeScreen> {
     _checkUpdateSilently();
   }
 
-  Future<void> _checkUpdateSilently({bool manual = false}) async {
-    if (_checkingUpdate) return;
-    setState(() => _checkingUpdate = true);
-    final info = await AutoUpdateService.checkForUpdate();
-    if (!mounted) return;
-    setState(() {
-      _checkingUpdate = false;
-      _availableUpdate = (info != null && info.isUpdateAvailable) ? info : null;
-    });
-    if (manual) {
-      if (info != null && info.isUpdateAvailable) {
-        _showUpdateDialog(info);
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('You are on the latest version (v${AppMeta.version})'),
-            duration: Duration(seconds: 2),
-          ),
-        );
-      }
-    }
-  }
 
-  void _showUpdateDialog(UpdateInfo info) {
-    double progress = 0.0;
-    bool downloading = false;
-    String? statusMsg;
-
-    showDialog<void>(
-      context: context,
-      barrierDismissible: !downloading,
-      builder: (ctx) => StatefulBuilder(
-        builder: (_, setDlgState) => AlertDialog(
-          backgroundColor: EditorTheme.surface,
-          title: Text('Update Ready: ${info.latestVersion}'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Installed: v${info.currentVersion} → New: ${info.latestVersion}',
-                style: const TextStyle(fontSize: 12.5, color: EditorTheme.textSecondary),
-              ),
-              if (info.releaseNotes.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 140),
-                  child: SingleChildScrollView(
-                    child: Text(
-                      info.releaseNotes,
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                  ),
-                ),
-              ],
-              if (downloading) ...[
-                const SizedBox(height: 12),
-                LinearProgressIndicator(value: progress > 0 ? progress : null),
-                const SizedBox(height: 6),
-                Text(
-                  'Downloading ${(progress * 100).round()}%...',
-                  style: const TextStyle(fontSize: 11.5, color: EditorTheme.textSecondary),
-                ),
-              ],
-              if (statusMsg != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  statusMsg!,
-                  style: const TextStyle(fontSize: 11.5, color: Color(0xFFF59E0B)),
-                ),
-              ],
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: downloading ? null : () => Navigator.pop(ctx),
-              child: const Text('Later'),
-            ),
-            ElevatedButton.icon(
-              onPressed: downloading
-                  ? null
-                  : () async {
-                      setDlgState(() {
-                        downloading = true;
-                        statusMsg = null;
-                      });
-                      final err = await AutoUpdateService.downloadAndInstall(
-                        info,
-                        onProgress: (p) => setDlgState(() => progress = p),
-                      );
-                      if (!ctx.mounted) return;
-                      if (err == null) {
-                        Navigator.pop(ctx);
-                      } else {
-                        setDlgState(() {
-                          downloading = false;
-                          statusMsg = err;
-                        });
-                      }
-                    },
-              icon: const Icon(Icons.system_update_alt_rounded, size: 16),
-              label: const Text('Update Now'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Future<void> _pickVideoAndOpenEditor() async {
-    if (_isPicking || _openingProjectId != null) return;
-    setState(() => _isPicking = true);
-    try {
-      final PickedMediaFile? file = await MediaPickerService.pickVideoFile();
-      if (file == null || !mounted) return;
-      final controller = context.read<EditorController>();
-      await controller.createProjectFromVideo(file.path, name: file.name);
-      if (!mounted) return;
-      await Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const EditorScreen()),
-      );
-    } finally {
-      if (mounted) setState(() => _isPicking = false);
-    }
-  }
-
-  Future<void> _openDraft(VideoProject project) async {
-    if (_openingProjectId != null || _isPicking) return;
-    setState(() => _openingProjectId = project.id);
-    try {
-      final controller = context.read<EditorController>();
-      await controller.openProject(project);
-      if (!mounted) return;
-      await Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => const EditorScreen()),
-      );
-    } finally {
-      if (mounted) {
-        setState(() => _openingProjectId = null);
-      }
-    }
-  }
-
-  String _formatDuration(Duration duration) {
-    final minutes = duration.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
-    return '$minutes:$seconds';
+  void _updateState(VoidCallback fn) {
+    if (mounted) setState(fn);
   }
 
   @override
@@ -279,7 +139,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(height: 6),
                     const Text(
-                      'Cross-platform video editing & export from 240p up to 4K UHD across Mobile, Desktop, and Web.',
+                      'Cross-platform video editing & export from 144p up to 4K UHD across Mobile, Desktop, and Web.',
                       style: TextStyle(
                         fontSize: 13.5,
                         color: EditorTheme.textSecondary,

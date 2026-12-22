@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../models/timeline_models.dart';
@@ -812,7 +813,7 @@ class TimelineStrip extends StatelessWidget {
                                                     BorderRadius.circular(4),
                                                 color: clip.isMuted
                                                     ? const Color(0xFF1A1D24)
-                                                    : const Color(0xFF0A1E2B),
+                                                    : const Color(0xFF06201E),
                                                 border: Border.all(
                                                   color: isSelected
                                                       ? EditorTheme.secondary
@@ -829,6 +830,7 @@ class TimelineStrip extends StatelessWidget {
                                                         _CapCutWaveformPainter(
                                                       samples: clipSamples,
                                                       isMuted: clip.isMuted,
+                                                      volume: clip.volume,
                                                     ),
                                                   ),
                                                   if (layout.width > 48)
@@ -857,7 +859,9 @@ class TimelineStrip extends StatelessWidget {
                                                                   ? 'DN ${(clip.denoiseStrength * 100).round()}%'
                                                                   : (clip.audioEffect != AudioEffectType.none
                                                                       ? clip.audioEffect.label
-                                                                      : 'dB')),
+                                                                      : (clip.volume <= 0.001
+                                                                          ? '-∞ dB'
+                                                                          : '${(20 * (math.log(clip.volume) / math.ln10)) >= 0 ? '+' : ''}${(20 * (math.log(clip.volume) / math.ln10)).toStringAsFixed(1)} dB'))),
                                                           style: TextStyle(
                                                             fontSize: 7.5,
                                                             fontWeight:
@@ -1054,23 +1058,6 @@ class TimelineStrip extends StatelessWidget {
             ],
           ),
 
-          // Precision Scrubber Slider
-          SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              activeTrackColor: EditorTheme.accent,
-              inactiveTrackColor: EditorTheme.border,
-              thumbColor: Colors.white,
-              overlayColor: EditorTheme.accent.withValues(alpha: 0.2),
-              trackHeight: 2.5,
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-            ),
-            child: Slider(
-              min: 0,
-              max: safeTotal.toDouble(),
-              value: playheadMs.clamp(0, safeTotal).toDouble(),
-              onChanged: (v) => onSeek(v.round()),
-            ),
-          ),
         ],
       ),
     );
@@ -1691,80 +1678,185 @@ class _VideoFilmstripRow extends StatelessWidget {
   }
 }
 
+/// Filmora-style dense mirrored filled-envelope audio waveform painter with:
+/// - dB horizontal reference guides (-3dB, -6dB, -12dB, 0 center line)
+/// - Continuous interpolated filled silhouette (sharp peaks, flat silences)
+/// - Peak-level color coding (teal normal, amber loud >-3dB, red clipping >-1dB)
+/// - Volume-scaled amplitude + horizontal white gain line
 class _CapCutWaveformPainter extends CustomPainter {
   _CapCutWaveformPainter({
     required this.samples,
     required this.isMuted,
+    this.volume = 1.0,
   });
 
   final List<double> samples;
   final bool isMuted;
+  final double volume;
+
+  double _sampleAt(double pos) {
+    final maxIdx = samples.length - 1;
+    if (maxIdx <= 0) return samples.first.clamp(0.0, 1.0);
+    final clamped = pos.clamp(0.0, maxIdx.toDouble());
+    final lo = clamped.floor();
+    final hi = clamped.ceil();
+    if (lo == hi) return samples[lo].clamp(0.0, 1.0);
+    final t = clamped - lo;
+    return (samples[lo] * (1.0 - t) + samples[hi] * t).clamp(0.0, 1.0);
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (samples.isEmpty) return;
+    if (samples.isEmpty || size.width <= 0 || size.height <= 0) return;
 
     final centerY = size.height / 2;
-    final outerColor =
-        isMuted ? const Color(0xFF475569) : const Color(0xFF06B6D4);
-    final innerColor =
-        isMuted ? const Color(0xFF64748B) : const Color(0xFF67E8F9);
+    final maxHalfH = size.height * 0.45;
+    final gainScale = isMuted ? 0.18 : volume.clamp(0.0, 2.0);
 
-    final baselinePaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.16)
-      ..strokeWidth = 1.0;
-    canvas.drawLine(
-      Offset(0, centerY),
-      Offset(size.width, centerY),
-      baselinePaint,
-    );
+    // 1. Subtle horizontal dB grid lines (Filmora loudness reference)
+    final gridPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.08)
+      ..strokeWidth = 0.7;
+    for (final ratio in [0.25, 0.5, 0.75]) {
+      final dy = maxHalfH * ratio;
+      canvas.drawLine(Offset(0, centerY - dy), Offset(size.width, centerY - dy), gridPaint);
+      canvas.drawLine(Offset(0, centerY + dy), Offset(size.width, centerY + dy), gridPaint);
+    }
 
-    final count = samples.length;
-    final step = size.width / count;
-    final barWidth = (step * 0.62).clamp(1.0, 3.0);
+    // Center zero-crossing axis
+    final axisPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.22)
+      ..strokeWidth = 0.8;
+    canvas.drawLine(Offset(0, centerY), Offset(size.width, centerY), axisPaint);
 
-    final outerPaint = Paint()
-      ..color = outerColor
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = barWidth;
+    // 2. Build dense pixel-aligned mirrored silhouette path
+    final pxStep = size.width > 900 ? 2.5 : 1.75;
+    final steps = (size.width / pxStep).ceil().clamp(24, 900);
 
-    final innerPaint = Paint()
-      ..color = innerColor.withValues(alpha: isMuted ? 0.4 : 0.85)
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = (barWidth * 0.52).clamp(0.8, 1.6);
+    final outerPath = Path()..moveTo(0, centerY);
+    final innerPath = Path()..moveTo(0, centerY);
+    final bottomPts = <Offset>[];
+    final innerBottomPts = <Offset>[];
+    final peakMarkers = <Offset>[];
+    final peakColors = <Color>[];
 
-    final peakDotPaint = Paint()..color = const Color(0xFFE0F2FE);
+    for (int i = 0; i <= steps; i++) {
+      final x = (i / steps) * size.width;
+      final samplePos = (i / steps) * (samples.length - 1);
+      final rawAmp = _sampleAt(samplePos);
 
-    for (int i = 0; i < count; i++) {
-      final rawAmp = samples[i];
-      final amp = isMuted ? rawAmp * 0.22 : rawAmp;
-      final x = i * step + step / 2;
-      final halfHeight =
-          (amp * (size.height * 0.46)).clamp(1.2, size.height * 0.47);
+      // Keep quiet silence nearly flat so silent gaps are obvious at a glance
+      final scaledAmp = (rawAmp * gainScale).clamp(0.0, 1.0);
+      final halfH = (scaledAmp <= 0.04 ? 0.8 : scaledAmp * maxHalfH)
+          .clamp(0.8, maxHalfH);
+      final coreH = (halfH * 0.54).clamp(0.5, maxHalfH * 0.62);
 
-      canvas.drawLine(
-        Offset(x, centerY - halfHeight),
-        Offset(x, centerY + halfHeight),
-        outerPaint,
-      );
-      canvas.drawLine(
-        Offset(x, centerY - halfHeight * 0.58),
-        Offset(x, centerY + halfHeight * 0.58),
-        innerPaint,
-      );
-      if (!isMuted && rawAmp > 0.78) {
-        canvas.drawCircle(
-          Offset(x, centerY - halfHeight - 1.5),
-          1.0,
-          peakDotPaint,
+      outerPath.lineTo(x, centerY - halfH);
+      innerPath.lineTo(x, centerY - coreH);
+      bottomPts.add(Offset(x, centerY + halfH));
+      innerBottomPts.add(Offset(x, centerY + coreH));
+
+      if (!isMuted && scaledAmp >= 0.72) {
+        peakMarkers.add(Offset(x, centerY - halfH));
+        peakColors.add(
+          scaledAmp >= 0.90
+              ? const Color(0xFFEF4444) // Clipping red
+              : const Color(0xFFFBBF24), // Loud amber
         );
       }
+    }
+
+    for (int i = bottomPts.length - 1; i >= 0; i--) {
+      outerPath.lineTo(bottomPts[i].dx, bottomPts[i].dy);
+    }
+    outerPath.close();
+
+    for (int i = innerBottomPts.length - 1; i >= 0; i--) {
+      innerPath.lineTo(innerBottomPts[i].dx, innerBottomPts[i].dy);
+    }
+    innerPath.close();
+
+    // 3. Fill outer silhouette with Filmora teal-emerald vertical gradient
+    final rect = Rect.fromLTWH(0, 0, size.width, size.height);
+    final outerFill = Paint()
+      ..style = PaintingStyle.fill
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: isMuted
+            ? const [Color(0xFF64748B), Color(0xFF475569), Color(0xFF64748B)]
+            : const [Color(0xFF5EEAD4), Color(0xFF0D9488), Color(0xFF5EEAD4)],
+      ).createShader(rect);
+    canvas.drawPath(outerPath, outerFill);
+
+    // 4. Fill brighter RMS inner core
+    final innerFill = Paint()
+      ..style = PaintingStyle.fill
+      ..color = isMuted
+          ? const Color(0xFF94A3B8).withValues(alpha: 0.35)
+          : const Color(0xFFCCFBF1).withValues(alpha: 0.72);
+    canvas.drawPath(innerPath, innerFill);
+
+    // 5. Crisp peak-outline accent stroke
+    final edgePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.85
+      ..color = isMuted
+          ? const Color(0xFF94A3B8).withValues(alpha: 0.45)
+          : const Color(0xFF2DD4BF).withValues(alpha: 0.95);
+    canvas.drawPath(outerPath, edgePaint);
+
+    // 6. Highlight hot/clipping peaks in amber/red (Filmora meter style)
+    if (peakMarkers.isNotEmpty) {
+      for (int i = 0; i < peakMarkers.length; i++) {
+        final top = peakMarkers[i];
+        final h = (centerY - top.dy).abs();
+        final capPaint = Paint()
+          ..color = peakColors[i]
+          ..strokeWidth = pxStep.clamp(1.2, 2.2)
+          ..strokeCap = StrokeCap.round;
+        final capLen = (h * 0.24).clamp(2.0, 6.0);
+        canvas.drawLine(top, Offset(top.dx, top.dy + capLen), capPaint);
+        canvas.drawLine(
+          Offset(top.dx, centerY + h),
+          Offset(top.dx, centerY + h - capLen),
+          capPaint,
+        );
+      }
+    }
+
+    // 7. Filmora-style horizontal volume gain line (0% bottom .. 100% mid-upper .. 200% top)
+    if (!isMuted) {
+      final normVol = (volume / 2.0).clamp(0.05, 0.95);
+      final gainY = size.height * (1.0 - normVol);
+      final gainLinePaint = Paint()
+        ..color = Colors.white.withValues(alpha: 0.55)
+        ..strokeWidth = 1.0;
+      canvas.drawLine(Offset(0, gainY), Offset(size.width, gainY), gainLinePaint);
+    }
+
+    // 8. Faint dB micro-labels on left edge when track has enough height
+    if (size.height >= 34 && size.width >= 90) {
+      final textPainter = TextPainter(
+        text: TextSpan(
+          text: '0dB',
+          style: TextStyle(
+            fontSize: 7.5,
+            color: Colors.white.withValues(alpha: 0.42),
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      textPainter.paint(canvas, const Offset(4, 2));
     }
   }
 
   @override
   bool shouldRepaint(covariant _CapCutWaveformPainter oldDelegate) {
-    return oldDelegate.isMuted != isMuted || oldDelegate.samples != samples;
+    return oldDelegate.isMuted != isMuted ||
+        oldDelegate.volume != volume ||
+        oldDelegate.samples != samples;
   }
 }
 
@@ -1841,17 +1933,50 @@ class _MiniWaveformPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     if (samples.isEmpty || size.width <= 0 || size.height <= 0) return;
-    final paint = Paint()
-      ..color = color.withValues(alpha: 0.65)
-      ..strokeWidth = 1.6
-      ..strokeCap = StrokeCap.round;
-    final step = size.width / samples.length;
     final midY = size.height / 2;
-    for (int i = 0; i < samples.length; i++) {
-      final amp = (samples[i].clamp(0.08, 1.0)) * (size.height * 0.42);
-      final x = i * step + step * 0.5;
-      canvas.drawLine(Offset(x, midY - amp), Offset(x, midY + amp), paint);
+    final maxHalf = size.height * 0.43;
+
+    // Subtle center baseline
+    canvas.drawLine(
+      Offset(0, midY),
+      Offset(size.width, midY),
+      Paint()
+        ..color = Colors.white.withValues(alpha: 0.16)
+        ..strokeWidth = 0.7,
+    );
+
+    final steps = (size.width / 2.2).ceil().clamp(16, 480);
+    final path = Path()..moveTo(0, midY);
+    final bottom = <Offset>[];
+    for (int i = 0; i <= steps; i++) {
+      final x = (i / steps) * size.width;
+      final pos = (i / steps) * (samples.length - 1);
+      final lo = pos.floor();
+      final hi = pos.ceil();
+      final t = pos - lo;
+      final amp = (samples[lo] * (1.0 - t) + samples[hi] * t).clamp(0.04, 1.0);
+      final half = (amp <= 0.05 ? 0.7 : amp * maxHalf).clamp(0.7, maxHalf);
+      path.lineTo(x, midY - half);
+      bottom.add(Offset(x, midY + half));
     }
+    for (int i = bottom.length - 1; i >= 0; i--) {
+      path.lineTo(bottom[i].dx, bottom[i].dy);
+    }
+    path.close();
+
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.fill
+        ..color = color.withValues(alpha: 0.62),
+    );
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.7
+        ..color = color.withValues(alpha: 0.92),
+    );
   }
 
   @override
@@ -2072,15 +2197,25 @@ class _CenteredPlayheadScrollerState extends State<_CenteredPlayheadScroller> {
             }
             return false;
           },
-          child: SingleChildScrollView(
-            controller: _scrollCtrl,
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(
-              parent: AlwaysScrollableScrollPhysics(),
+          child: ScrollConfiguration(
+            behavior: ScrollConfiguration.of(context).copyWith(
+              dragDevices: const {
+                PointerDeviceKind.touch,
+                PointerDeviceKind.mouse,
+                PointerDeviceKind.trackpad,
+                PointerDeviceKind.stylus,
+              },
             ),
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: halfView),
-              child: widget.child,
+            child: SingleChildScrollView(
+              controller: _scrollCtrl,
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(
+                parent: AlwaysScrollableScrollPhysics(),
+              ),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: halfView),
+                child: widget.child,
+              ),
             ),
           ),
         ),

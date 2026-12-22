@@ -55,6 +55,16 @@ class ExportPreset {
 
   static const List<ExportPreset> all = [
     ExportPreset(
+      id: '144p',
+      label: '144p',
+      shortLabel: '144p',
+      width: 256,
+      height: 144,
+      videoBitrateBps30fps: 350000,
+      audioBitrateBps: 48000,
+      description: 'Smallest size / ultra-fast share',
+    ),
+    ExportPreset(
       id: '240p',
       label: '240p',
       shortLabel: '240p',

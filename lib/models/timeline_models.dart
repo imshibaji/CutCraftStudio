@@ -19,7 +19,15 @@ enum AudioEffectType {
   deepBass('Deep Bass'),
   echo('Echo'),
   radio('Radio'),
-  chipmunk('Chipmunk');
+  chipmunk('Chipmunk'),
+  male('Male Pitch'),
+  female('Female Pitch'),
+  baby('Baby Voice'),
+  helium('Helium'),
+  robot('Robot'),
+  alien('Alien'),
+  monster('Monster'),
+  cave('Cave');
 
   const AudioEffectType(this.label);
   final String label;
@@ -184,6 +192,8 @@ class AudioDspConfig {
     this.compressorThresholdDb = -18.0,
     this.compressorRatio = 1.0,
     this.noiseGateDb = -60.0,
+    this.pitchSemitones = 0.0,
+    this.modulationMix = 0.0,
   });
 
   final String eqPreset;
@@ -201,6 +211,8 @@ class AudioDspConfig {
   final double compressorThresholdDb; // -40 to 0 dB
   final double compressorRatio; // 1.0 to 10.0
   final double noiseGateDb; // -60 to 0 dB
+  final double pitchSemitones; // -12.0 to +12.0 (Clownfish-style pitch shift)
+  final double modulationMix; // 0.0 to 1.0 (robot / alien ring-mod)
 
   bool get hasEq =>
       eq60Hz.abs() > 0.2 ||
@@ -213,10 +225,24 @@ class AudioDspConfig {
   bool get hasEcho => echoMix > 0.01;
   bool get hasCompressor => compressorRatio > 1.05;
   bool get hasNoiseGate => noiseGateDb > -59.0;
-  bool get hasAnyDsp => hasEq || hasReverb || hasEcho || hasCompressor || hasNoiseGate;
+  bool get hasPitchShift => pitchSemitones.abs() > 0.1;
+  bool get hasModulation => modulationMix > 0.01;
+  bool get hasAnyDsp =>
+      hasEq ||
+      hasReverb ||
+      hasEcho ||
+      hasCompressor ||
+      hasNoiseGate ||
+      hasPitchShift ||
+      hasModulation;
 
   List<String> activeLabels() {
     final labels = <String>[];
+    if (hasPitchShift) {
+      final sign = pitchSemitones > 0 ? '+' : '';
+      labels.add('Pitch $sign${pitchSemitones.toStringAsFixed(1)}st');
+    }
+    if (hasModulation) labels.add('Mod ${(modulationMix * 100).round()}%');
     if (hasEq) labels.add('EQ: ${eqPreset.toUpperCase()}');
     if (hasReverb) labels.add('Reverb ${(reverbMix * 100).round()}%');
     if (hasEcho) labels.add('Echo ${echoDelayMs}ms');
@@ -241,6 +267,8 @@ class AudioDspConfig {
     double? compressorThresholdDb,
     double? compressorRatio,
     double? noiseGateDb,
+    double? pitchSemitones,
+    double? modulationMix,
   }) {
     return AudioDspConfig(
       eqPreset: eqPreset ?? this.eqPreset,
@@ -259,6 +287,8 @@ class AudioDspConfig {
           compressorThresholdDb ?? this.compressorThresholdDb,
       compressorRatio: compressorRatio ?? this.compressorRatio,
       noiseGateDb: noiseGateDb ?? this.noiseGateDb,
+      pitchSemitones: pitchSemitones ?? this.pitchSemitones,
+      modulationMix: modulationMix ?? this.modulationMix,
     );
   }
 
@@ -278,6 +308,8 @@ class AudioDspConfig {
         'compressorThresholdDb': compressorThresholdDb,
         'compressorRatio': compressorRatio,
         'noiseGateDb': noiseGateDb,
+        'pitchSemitones': pitchSemitones,
+        'modulationMix': modulationMix,
       };
 
   factory AudioDspConfig.fromJson(Map<String, dynamic> json) => AudioDspConfig(
@@ -297,6 +329,8 @@ class AudioDspConfig {
             (json['compressorThresholdDb'] as num?)?.toDouble() ?? -18.0,
         compressorRatio: (json['compressorRatio'] as num?)?.toDouble() ?? 1.0,
         noiseGateDb: (json['noiseGateDb'] as num?)?.toDouble() ?? -60.0,
+        pitchSemitones: (json['pitchSemitones'] as num?)?.toDouble() ?? 0.0,
+        modulationMix: (json['modulationMix'] as num?)?.toDouble() ?? 0.0,
       );
 }
 
@@ -838,12 +872,215 @@ class TextOverlay {
       );
 }
 
+enum MaskEffectType {
+  blur('Blur'),
+  pixelate('Pixelate'),
+  solid('Hide Box');
+
+  const MaskEffectType(this.label);
+  final String label;
+}
+
+enum MaskShape {
+  rect('Box'),
+  rounded('Rounded'),
+  oval('Oval'),
+  circle('Circle'),
+  polygon('Pen Custom');
+
+  const MaskShape(this.label);
+  final String label;
+}
+
+class MaskKeyframe {
+  const MaskKeyframe({
+    required this.timeMs,
+    required this.xRatio,
+    required this.yRatio,
+    required this.widthRatio,
+    required this.heightRatio,
+  });
+
+  final int timeMs;
+  final double xRatio;
+  final double yRatio;
+  final double widthRatio;
+  final double heightRatio;
+
+  Map<String, dynamic> toJson() => {
+        'timeMs': timeMs,
+        'xRatio': xRatio,
+        'yRatio': yRatio,
+        'widthRatio': widthRatio,
+        'heightRatio': heightRatio,
+      };
+
+  factory MaskKeyframe.fromJson(Map<String, dynamic> json) => MaskKeyframe(
+        timeMs: (json['timeMs'] as num).toInt(),
+        xRatio: (json['xRatio'] as num?)?.toDouble() ?? 0.5,
+        yRatio: (json['yRatio'] as num?)?.toDouble() ?? 0.5,
+        widthRatio: (json['widthRatio'] as num?)?.toDouble() ?? 0.28,
+        heightRatio: (json['heightRatio'] as num?)?.toDouble() ?? 0.24,
+      );
+}
+
+class MaskOverlay {
+  const MaskOverlay({
+    required this.id,
+    required this.startTimeMs,
+    required this.endTimeMs,
+    this.xRatio = 0.5,
+    this.yRatio = 0.5,
+    this.widthRatio = 0.28,
+    this.heightRatio = 0.24,
+    this.effectType = MaskEffectType.blur,
+    this.shape = MaskShape.rounded,
+    this.intensity = 0.65,
+    this.colorValue = 0xFF0B0D12,
+    this.keyframes = const [],
+    this.polygonPoints = const [],
+  });
+
+  final String id;
+  final int startTimeMs;
+  final int endTimeMs;
+  final double xRatio;
+  final double yRatio;
+  final double widthRatio;
+  final double heightRatio;
+  final MaskEffectType effectType;
+  final MaskShape shape;
+  final double intensity; // 0.1 .. 1.0
+  final int colorValue;
+  final List<MaskKeyframe> keyframes;
+  /// Normalized (0..1) vertices inside the mask bounding box for [MaskShape.polygon].
+  final List<Offset> polygonPoints;
+
+  MaskKeyframe sampleAt(int playheadMs) {
+    if (keyframes.isEmpty) {
+      return MaskKeyframe(
+        timeMs: playheadMs,
+        xRatio: xRatio,
+        yRatio: yRatio,
+        widthRatio: widthRatio,
+        heightRatio: heightRatio,
+      );
+    }
+    final sorted = List<MaskKeyframe>.from(keyframes)
+      ..sort((a, b) => a.timeMs.compareTo(b.timeMs));
+    if (playheadMs <= sorted.first.timeMs) return sorted.first;
+    if (playheadMs >= sorted.last.timeMs) return sorted.last;
+    for (int i = 0; i < sorted.length - 1; i++) {
+      final a = sorted[i];
+      final b = sorted[i + 1];
+      if (playheadMs >= a.timeMs && playheadMs <= b.timeMs) {
+        final span = b.timeMs - a.timeMs;
+        final t = span <= 0 ? 0.0 : (playheadMs - a.timeMs) / span;
+        return MaskKeyframe(
+          timeMs: playheadMs,
+          xRatio: a.xRatio + (b.xRatio - a.xRatio) * t,
+          yRatio: a.yRatio + (b.yRatio - a.yRatio) * t,
+          widthRatio: a.widthRatio + (b.widthRatio - a.widthRatio) * t,
+          heightRatio: a.heightRatio + (b.heightRatio - a.heightRatio) * t,
+        );
+      }
+    }
+    return sorted.last;
+  }
+
+  MaskOverlay copyWith({
+    int? startTimeMs,
+    int? endTimeMs,
+    double? xRatio,
+    double? yRatio,
+    double? widthRatio,
+    double? heightRatio,
+    MaskEffectType? effectType,
+    MaskShape? shape,
+    double? intensity,
+    int? colorValue,
+    List<MaskKeyframe>? keyframes,
+    List<Offset>? polygonPoints,
+  }) =>
+      MaskOverlay(
+        id: id,
+        startTimeMs: startTimeMs ?? this.startTimeMs,
+        endTimeMs: endTimeMs ?? this.endTimeMs,
+        xRatio: xRatio ?? this.xRatio,
+        yRatio: yRatio ?? this.yRatio,
+        widthRatio: widthRatio ?? this.widthRatio,
+        heightRatio: heightRatio ?? this.heightRatio,
+        effectType: effectType ?? this.effectType,
+        shape: shape ?? this.shape,
+        intensity: intensity ?? this.intensity,
+        colorValue: colorValue ?? this.colorValue,
+        keyframes: keyframes ?? this.keyframes,
+        polygonPoints: polygonPoints ?? this.polygonPoints,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'startTimeMs': startTimeMs,
+        'endTimeMs': endTimeMs,
+        'xRatio': xRatio,
+        'yRatio': yRatio,
+        'widthRatio': widthRatio,
+        'heightRatio': heightRatio,
+        'effectType': effectType.name,
+        'shape': shape.name,
+        'intensity': intensity,
+        'colorValue': colorValue,
+        'keyframes': keyframes.map((k) => k.toJson()).toList(),
+        'polygonPoints': polygonPoints
+            .map((p) => {'x': p.dx, 'y': p.dy})
+            .toList(),
+      };
+
+  factory MaskOverlay.fromJson(Map<String, dynamic> json) {
+    final effName = json['effectType'] as String? ?? 'blur';
+    final shpName = json['shape'] as String? ?? 'rounded';
+    return MaskOverlay(
+      id: json['id'] as String,
+      startTimeMs: (json['startTimeMs'] as num).toInt(),
+      endTimeMs: (json['endTimeMs'] as num).toInt(),
+      xRatio: (json['xRatio'] as num?)?.toDouble() ?? 0.5,
+      yRatio: (json['yRatio'] as num?)?.toDouble() ?? 0.5,
+      widthRatio: (json['widthRatio'] as num?)?.toDouble() ?? 0.28,
+      heightRatio: (json['heightRatio'] as num?)?.toDouble() ?? 0.24,
+      effectType: MaskEffectType.values.firstWhere(
+        (e) => e.name == effName,
+        orElse: () => MaskEffectType.blur,
+      ),
+      shape: MaskShape.values.firstWhere(
+        (e) => e.name == shpName,
+        orElse: () => MaskShape.rounded,
+      ),
+      intensity: (json['intensity'] as num?)?.toDouble() ?? 0.65,
+      colorValue: (json['colorValue'] as num?)?.toInt() ?? 0xFF0B0D12,
+      keyframes: (json['keyframes'] as List<dynamic>? ?? [])
+          .whereType<Map<String, dynamic>>()
+          .map(MaskKeyframe.fromJson)
+          .toList(),
+      polygonPoints: (json['polygonPoints'] as List<dynamic>? ?? [])
+          .whereType<Map<String, dynamic>>()
+          .map(
+            (p) => Offset(
+              (p['x'] as num?)?.toDouble() ?? 0.5,
+              (p['y'] as num?)?.toDouble() ?? 0.5,
+            ),
+          )
+          .toList(),
+    );
+  }
+}
+
 class VideoProject {
   const VideoProject({
     required this.id,
     required this.name,
     required this.clips,
     required this.overlays,
+    this.masks = const [],
     required this.adjustments,
     required this.aspectRatio,
     required this.updatedAtIso,
@@ -856,6 +1093,7 @@ class VideoProject {
   final String name;
   final List<VideoClip> clips;
   final List<TextOverlay> overlays;
+  final List<MaskOverlay> masks;
   final ColorAdjustments adjustments;
   final CanvasAspectRatio aspectRatio;
   final String updatedAtIso;
@@ -880,6 +1118,7 @@ class VideoProject {
     String? name,
     List<VideoClip>? clips,
     List<TextOverlay>? overlays,
+    List<MaskOverlay>? masks,
     ColorAdjustments? adjustments,
     CanvasAspectRatio? aspectRatio,
     String? updatedAtIso,
@@ -892,6 +1131,7 @@ class VideoProject {
       name: name ?? this.name,
       clips: clips ?? this.clips,
       overlays: overlays ?? this.overlays,
+      masks: masks ?? this.masks,
       adjustments: adjustments ?? this.adjustments,
       aspectRatio: aspectRatio ?? this.aspectRatio,
       updatedAtIso: updatedAtIso ?? DateTime.now().toIso8601String(),
@@ -906,6 +1146,7 @@ class VideoProject {
         'name': name,
         'clips': clips.map((c) => c.toJson()).toList(),
         'overlays': overlays.map((o) => o.toJson()).toList(),
+        'masks': masks.map((m) => m.toJson()).toList(),
         'adjustments': adjustments.toJson(),
         'aspectRatio': aspectRatio.name,
         'updatedAtIso': updatedAtIso,
@@ -928,6 +1169,10 @@ class VideoProject {
           .toList(),
       overlays: (json['overlays'] as List<dynamic>? ?? [])
           .map((e) => TextOverlay.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      masks: (json['masks'] as List<dynamic>? ?? [])
+          .whereType<Map<String, dynamic>>()
+          .map(MaskOverlay.fromJson)
           .toList(),
       adjustments: ColorAdjustments.fromJson(
         json['adjustments'] as Map<String, dynamic>? ?? {},
