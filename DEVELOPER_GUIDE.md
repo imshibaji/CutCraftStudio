@@ -1,6 +1,6 @@
 # VideoEditsPro — Developer Guide & Manual Troubleshooting Runbook
 
-**Current Version:** `1.3.4+116`  
+**Current Version:** `1.3.5+117`  
 **Total Tracked Source Files:** `143` (excluding build/cache artifacts)  
 **Primary Tech Stack:** Flutter `3.24+` (Provider), Android Media3 `1.9.2` (Kotlin), iOS AVFoundation (Swift), HTML5 Canvas + Web Audio API + Web Speech API (JS interop).
 
@@ -27,7 +27,7 @@ Do **NOT** modify these identifiers unless migrating every native, Dart, and CI 
 
 ```text
 cutcraft_video_editor/
-├── pubspec.yaml                               # Flutter dependencies & version (1.3.4+116)
+├── pubspec.yaml                               # Flutter dependencies & version (1.3.5+117)
 ├── analysis_options.yaml                      # Dart lint rules
 ├── README.md                                  # Feature list, setup, launch & multi-platform builds
 ├── DEVELOPER_GUIDE.md                         # Architecture, file map, invariants & bug-fix runbook
@@ -171,7 +171,7 @@ Always bind global window objects directly with `@JS('globalName')` — **never*
 
 ## 5. Manual Verification Checklist Before Every Release
 
-1. Update version sequentially (`1.3.4+116` → `1.3.5+117`...) in:
+1. Update version sequentially (`1.3.5+117` → `1.3.5+117`...) in:
    - `pubspec.yaml`
    - `lib/config/app_meta.dart`
    - `README.md`, `DEVELOPER_GUIDE.md`, `USER_MANUAL.md`

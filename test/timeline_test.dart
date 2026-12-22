@@ -3,10 +3,10 @@ import 'package:cutcraft_video_editor/models/timeline_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  group('ExportPreset 240p-4K calculations', () {
-    test('contains all presets from 240p to 4K', () {
+  group('ExportPreset 144p-4K calculations', () {
+    test('contains all presets from 144p to 4K', () {
       final ids = ExportPreset.all.map((p) => p.id).toList();
-      expect(ids, ['240p', '360p', '480p', '720p', '1080p', '1440p', '2160p']);
+      expect(ids, ['144p', '240p', '360p', '480p', '720p', '1080p', '1440p', '2160p']);
     });
 
     test('HEVC reduces estimated bitrate compared to H.264', () {
