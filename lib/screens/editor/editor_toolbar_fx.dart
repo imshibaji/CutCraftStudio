@@ -134,7 +134,7 @@ extension _EditorToolbarFxExt on _EditorScreenState {
       ),
       _ToolButton(
         icon: Icons.auto_awesome_rounded,
-        label: 'Filter',
+        label: 'Video FX',
         onTap: () => _showFilterSheet(editor),
       ),
       _ToolButton(

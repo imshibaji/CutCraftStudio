@@ -488,6 +488,8 @@ class OverlayTrackItem {
     this.transitionIn = TransitionType.none,
     this.transitionDurationMs = 500,
     this.audioEffect = AudioEffectType.none,
+    this.audioDsp = const AudioDspConfig(),
+    this.denoiseStrength = 0.0,
     this.speed = 1.0,
   });
 
@@ -502,6 +504,8 @@ class OverlayTrackItem {
   final TransitionType transitionIn;
   final int transitionDurationMs;
   final AudioEffectType audioEffect;
+  final AudioDspConfig audioDsp;
+  final double denoiseStrength;
   final double speed;
   final double volume; // 0.0 to 2.0
   final double opacity; // 0.0 to 1.0
@@ -569,6 +573,8 @@ class OverlayTrackItem {
     TransitionType? transitionIn,
     int? transitionDurationMs,
     AudioEffectType? audioEffect,
+    AudioDspConfig? audioDsp,
+    double? denoiseStrength,
     double? speed,
   }) {
     return OverlayTrackItem(
@@ -594,6 +600,8 @@ class OverlayTrackItem {
       transitionIn: transitionIn ?? this.transitionIn,
       transitionDurationMs: transitionDurationMs ?? this.transitionDurationMs,
       audioEffect: audioEffect ?? this.audioEffect,
+      audioDsp: audioDsp ?? this.audioDsp,
+      denoiseStrength: denoiseStrength ?? this.denoiseStrength,
       speed: speed ?? this.speed,
     );
   }
@@ -621,6 +629,8 @@ class OverlayTrackItem {
         'transitionIn': transitionIn.name,
         'transitionDurationMs': transitionDurationMs,
         'audioEffect': audioEffect.name,
+        'audioDsp': audioDsp.toJson(),
+        'denoiseStrength': denoiseStrength,
         'speed': speed,
       };
 
@@ -664,6 +674,10 @@ class OverlayTrackItem {
         (e) => e.name == (json['audioEffect'] as String? ?? 'none'),
         orElse: () => AudioEffectType.none,
       ),
+      audioDsp: json['audioDsp'] is Map<String, dynamic>
+          ? AudioDspConfig.fromJson(json['audioDsp'] as Map<String, dynamic>)
+          : const AudioDspConfig(),
+      denoiseStrength: (json['denoiseStrength'] as num?)?.toDouble() ?? 0.0,
       speed: (json['speed'] as num?)?.toDouble() ?? 1.0,
     );
   }
@@ -711,6 +725,8 @@ class VideoClip {
       ((trimEndMs - trimStartMs).clamp(100, sourceDurationMs) / speed).round();
 
   VideoClip copyWith({
+    String? id,
+    String? sourcePath,
     int? sourceDurationMs,
     int? trimStartMs,
     int? trimEndMs,
@@ -727,8 +743,8 @@ class VideoClip {
     bool? isAudioDetached,
   }) {
     return VideoClip(
-      id: id,
-      sourcePath: sourcePath,
+      id: id ?? this.id,
+      sourcePath: sourcePath ?? this.sourcePath,
       sourceDurationMs: sourceDurationMs ?? this.sourceDurationMs,
       trimStartMs: trimStartMs ?? this.trimStartMs,
       trimEndMs: trimEndMs ?? this.trimEndMs,
@@ -804,48 +820,207 @@ class VideoClip {
   }
 }
 
+enum TextBgStyle {
+  solid('Solid'),
+  pill('Pill'),
+  outline('Outline'),
+  glass('Glass');
+
+  const TextBgStyle(this.label);
+  final String label;
+}
+
+enum TextCaseMode {
+  none('Normal'),
+  upper('UPPER'),
+  lower('lower'),
+  title('Title');
+
+  const TextCaseMode(this.label);
+  final String label;
+}
+
+enum TextAlignMode {
+  left('Left'),
+  center('Center'),
+  right('Right');
+
+  const TextAlignMode(this.label);
+  final String label;
+}
+
 class TextOverlay {
   const TextOverlay({
     required this.id,
     required this.text,
     required this.startTimeMs,
     required this.endTimeMs,
+    this.trackIndex = 0,
     this.xRatio = 0.5,
     this.yRatio = 0.8,
     this.fontSize = 24.0,
+    this.fontFamily = '',
     this.colorValue = 0xFFFFFFFF,
+    this.opacity = 1.0,
+    this.rotationDeg = 0.0,
+    this.lineHeight = 1.2,
+    this.textAlign = TextAlignMode.center,
+    this.textCase = TextCaseMode.none,
+    this.showBackground = false,
+    this.bgStyle = TextBgStyle.pill,
+    this.bgColorValue = 0xFF000000,
+    this.bgOpacity = 0.65,
+    this.bgPaddingX = 14.0,
+    this.bgPaddingY = 6.0,
+    this.bgBorderRadius = 8.0,
+    this.bgBorderWidth = 0.0,
+    this.bgBorderColorValue = 0xFFFFFFFF,
+    this.isBold = true,
+    this.isItalic = false,
+    this.isUnderline = false,
+    this.isStrikethrough = false,
+    this.letterSpacing = 0.0,
+    this.shadowBlur = 4.0,
+    this.shadowOffsetX = 0.0,
+    this.shadowOffsetY = 1.0,
+    this.shadowColorValue = 0xFF000000,
+    this.strokeWidth = 0.0,
+    this.strokeColorValue = 0xFF000000,
   });
 
   final String id;
   final String text;
   final int startTimeMs;
   final int endTimeMs;
+  final int trackIndex;
   final double xRatio;
   final double yRatio;
   final double fontSize;
+  final String fontFamily;
   final int colorValue;
+  final double opacity;
+  final double rotationDeg;
+  final double lineHeight;
+  final TextAlignMode textAlign;
+  final TextCaseMode textCase;
+  final bool showBackground;
+  final TextBgStyle bgStyle;
+  final int bgColorValue;
+  final double bgOpacity;
+  final double bgPaddingX;
+  final double bgPaddingY;
+  final double bgBorderRadius;
+  final double bgBorderWidth;
+  final int bgBorderColorValue;
+  final bool isBold;
+  final bool isItalic;
+  final bool isUnderline;
+  final bool isStrikethrough;
+  final double letterSpacing;
+  final double shadowBlur;
+  final double shadowOffsetX;
+  final double shadowOffsetY;
+  final int shadowColorValue;
+  final double strokeWidth;
+  final int strokeColorValue;
 
   Color get color => Color(colorValue);
+  Color get bgColor => Color(bgColorValue);
+  Color get bgBorderColor => Color(bgBorderColorValue);
+  Color get shadowColor => Color(shadowColorValue);
+  Color get strokeColor => Color(strokeColorValue);
+
+  String get formattedText {
+    switch (textCase) {
+      case TextCaseMode.none:
+        return text;
+      case TextCaseMode.upper:
+        return text.toUpperCase();
+      case TextCaseMode.lower:
+        return text.toLowerCase();
+      case TextCaseMode.title:
+        return text
+            .split(RegExp(r'\s+'))
+            .map((w) => w.isEmpty
+                ? w
+                : '${w[0].toUpperCase()}${w.substring(1).toLowerCase()}')
+            .join(' ');
+    }
+  }
 
   TextOverlay copyWith({
     String? id,
     String? text,
     int? startTimeMs,
     int? endTimeMs,
+    int? trackIndex,
     double? xRatio,
     double? yRatio,
     double? fontSize,
+    String? fontFamily,
     int? colorValue,
+    double? opacity,
+    double? rotationDeg,
+    double? lineHeight,
+    TextAlignMode? textAlign,
+    TextCaseMode? textCase,
+    bool? showBackground,
+    TextBgStyle? bgStyle,
+    int? bgColorValue,
+    double? bgOpacity,
+    double? bgPaddingX,
+    double? bgPaddingY,
+    double? bgBorderRadius,
+    double? bgBorderWidth,
+    int? bgBorderColorValue,
+    bool? isBold,
+    bool? isItalic,
+    bool? isUnderline,
+    bool? isStrikethrough,
+    double? letterSpacing,
+    double? shadowBlur,
+    double? shadowOffsetX,
+    double? shadowOffsetY,
+    int? shadowColorValue,
+    double? strokeWidth,
+    int? strokeColorValue,
   }) {
     return TextOverlay(
       id: id ?? this.id,
       text: text ?? this.text,
       startTimeMs: startTimeMs ?? this.startTimeMs,
       endTimeMs: endTimeMs ?? this.endTimeMs,
+      trackIndex: trackIndex ?? this.trackIndex,
       xRatio: xRatio ?? this.xRatio,
       yRatio: yRatio ?? this.yRatio,
       fontSize: fontSize ?? this.fontSize,
+      fontFamily: fontFamily ?? this.fontFamily,
       colorValue: colorValue ?? this.colorValue,
+      opacity: opacity ?? this.opacity,
+      rotationDeg: rotationDeg ?? this.rotationDeg,
+      lineHeight: lineHeight ?? this.lineHeight,
+      textAlign: textAlign ?? this.textAlign,
+      textCase: textCase ?? this.textCase,
+      showBackground: showBackground ?? this.showBackground,
+      bgStyle: bgStyle ?? this.bgStyle,
+      bgColorValue: bgColorValue ?? this.bgColorValue,
+      bgOpacity: bgOpacity ?? this.bgOpacity,
+      bgPaddingX: bgPaddingX ?? this.bgPaddingX,
+      bgPaddingY: bgPaddingY ?? this.bgPaddingY,
+      bgBorderRadius: bgBorderRadius ?? this.bgBorderRadius,
+      bgBorderWidth: bgBorderWidth ?? this.bgBorderWidth,
+      bgBorderColorValue: bgBorderColorValue ?? this.bgBorderColorValue,
+      isBold: isBold ?? this.isBold,
+      isItalic: isItalic ?? this.isItalic,
+      isUnderline: isUnderline ?? this.isUnderline,
+      isStrikethrough: isStrikethrough ?? this.isStrikethrough,
+      letterSpacing: letterSpacing ?? this.letterSpacing,
+      shadowBlur: shadowBlur ?? this.shadowBlur,
+      shadowOffsetX: shadowOffsetX ?? this.shadowOffsetX,
+      shadowOffsetY: shadowOffsetY ?? this.shadowOffsetY,
+      shadowColorValue: shadowColorValue ?? this.shadowColorValue,
+      strokeWidth: strokeWidth ?? this.strokeWidth,
+      strokeColorValue: strokeColorValue ?? this.strokeColorValue,
     );
   }
 
@@ -854,10 +1029,37 @@ class TextOverlay {
         'text': text,
         'startTimeMs': startTimeMs,
         'endTimeMs': endTimeMs,
+        'trackIndex': trackIndex,
         'xRatio': xRatio,
         'yRatio': yRatio,
         'fontSize': fontSize,
+        'fontFamily': fontFamily,
         'colorValue': colorValue,
+        'opacity': opacity,
+        'rotationDeg': rotationDeg,
+        'lineHeight': lineHeight,
+        'textAlign': textAlign.name,
+        'textCase': textCase.name,
+        'showBackground': showBackground,
+        'bgStyle': bgStyle.name,
+        'bgColorValue': bgColorValue,
+        'bgOpacity': bgOpacity,
+        'bgPaddingX': bgPaddingX,
+        'bgPaddingY': bgPaddingY,
+        'bgBorderRadius': bgBorderRadius,
+        'bgBorderWidth': bgBorderWidth,
+        'bgBorderColorValue': bgBorderColorValue,
+        'isBold': isBold,
+        'isItalic': isItalic,
+        'isUnderline': isUnderline,
+        'isStrikethrough': isStrikethrough,
+        'letterSpacing': letterSpacing,
+        'shadowBlur': shadowBlur,
+        'shadowOffsetX': shadowOffsetX,
+        'shadowOffsetY': shadowOffsetY,
+        'shadowColorValue': shadowColorValue,
+        'strokeWidth': strokeWidth,
+        'strokeColorValue': strokeColorValue,
       };
 
   factory TextOverlay.fromJson(Map<String, dynamic> json) => TextOverlay(
@@ -865,10 +1067,46 @@ class TextOverlay {
         text: json['text'] as String,
         startTimeMs: (json['startTimeMs'] as num).toInt(),
         endTimeMs: (json['endTimeMs'] as num).toInt(),
+        trackIndex: (json['trackIndex'] as num?)?.toInt() ?? 0,
         xRatio: (json['xRatio'] as num?)?.toDouble() ?? 0.5,
         yRatio: (json['yRatio'] as num?)?.toDouble() ?? 0.8,
         fontSize: (json['fontSize'] as num?)?.toDouble() ?? 24.0,
+        fontFamily: json['fontFamily'] as String? ?? '',
         colorValue: (json['colorValue'] as num?)?.toInt() ?? 0xFFFFFFFF,
+        opacity: (json['opacity'] as num?)?.toDouble() ?? 1.0,
+        rotationDeg: (json['rotationDeg'] as num?)?.toDouble() ?? 0.0,
+        lineHeight: (json['lineHeight'] as num?)?.toDouble() ?? 1.2,
+        textAlign: TextAlignMode.values.firstWhere(
+          (e) => e.name == (json['textAlign'] as String?),
+          orElse: () => TextAlignMode.center,
+        ),
+        textCase: TextCaseMode.values.firstWhere(
+          (e) => e.name == (json['textCase'] as String?),
+          orElse: () => TextCaseMode.none,
+        ),
+        showBackground: json['showBackground'] as bool? ?? false,
+        bgStyle: TextBgStyle.values.firstWhere(
+          (e) => e.name == (json['bgStyle'] as String?),
+          orElse: () => TextBgStyle.pill,
+        ),
+        bgColorValue: (json['bgColorValue'] as num?)?.toInt() ?? 0xFF000000,
+        bgOpacity: (json['bgOpacity'] as num?)?.toDouble() ?? 0.65,
+        bgPaddingX: (json['bgPaddingX'] as num?)?.toDouble() ?? 14.0,
+        bgPaddingY: (json['bgPaddingY'] as num?)?.toDouble() ?? 6.0,
+        bgBorderRadius: (json['bgBorderRadius'] as num?)?.toDouble() ?? 8.0,
+        bgBorderWidth: (json['bgBorderWidth'] as num?)?.toDouble() ?? 0.0,
+        bgBorderColorValue: (json['bgBorderColorValue'] as num?)?.toInt() ?? 0xFFFFFFFF,
+        isBold: json['isBold'] as bool? ?? true,
+        isItalic: json['isItalic'] as bool? ?? false,
+        isUnderline: json['isUnderline'] as bool? ?? false,
+        isStrikethrough: json['isStrikethrough'] as bool? ?? false,
+        letterSpacing: (json['letterSpacing'] as num?)?.toDouble() ?? 0.0,
+        shadowBlur: (json['shadowBlur'] as num?)?.toDouble() ?? 4.0,
+        shadowOffsetX: (json['shadowOffsetX'] as num?)?.toDouble() ?? 0.0,
+        shadowOffsetY: (json['shadowOffsetY'] as num?)?.toDouble() ?? 1.0,
+        shadowColorValue: (json['shadowColorValue'] as num?)?.toInt() ?? 0xFF000000,
+        strokeWidth: (json['strokeWidth'] as num?)?.toDouble() ?? 0.0,
+        strokeColorValue: (json['strokeColorValue'] as num?)?.toInt() ?? 0xFF000000,
       );
 }
 

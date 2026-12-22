@@ -1,6 +1,9 @@
 package com.cutcraft.video_editor
 
 import android.content.Context
+import android.content.Intent
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import android.view.WindowManager
 import android.os.PowerManager
 import android.app.Activity
@@ -119,6 +122,52 @@ class VideoEnginePlugin(
             "cancelExport" -> {
                 cancelActiveExport()
                 result.success(null)
+            }
+            "getCacheDir" -> {
+                result.success(context.cacheDir.absolutePath)
+            }
+            "installApk" -> {
+                val apkPath = call.argument<String>("path")
+                if (apkPath.isNullOrEmpty()) {
+                    result.error("INVALID_ARGS", "Missing APK path", null)
+                    return
+                }
+                mainHandler.post {
+                    try {
+                        val file = File(apkPath)
+                        if (!file.exists()) {
+                            result.error("NOT_FOUND", "APK file not found", null)
+                            return@post
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                            !context.packageManager.canRequestPackageInstalls()
+                        ) {
+                            val permIntent = Intent(
+                                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                Uri.parse("package:${context.packageName}")
+                            ).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            context.startActivity(permIntent)
+                            result.success("PERMISSION_REQUIRED")
+                            return@post
+                        }
+                        val uri = FileProvider.getUriForFile(
+                            context,
+                            "${context.packageName}.fileprovider",
+                            file
+                        )
+                        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "application/vnd.android.package-archive")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(installIntent)
+                        result.success("STARTED")
+                    } catch (e: Exception) {
+                        result.error("INSTALL_ERROR", e.message, null)
+                    }
+                }
             }
             else -> result.notImplemented()
         }

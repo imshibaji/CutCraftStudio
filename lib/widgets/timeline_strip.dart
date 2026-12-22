@@ -8,7 +8,7 @@ import '../models/timeline_models.dart';
 import '../services/video_engine_channel.dart';
 import '../theme/editor_theme.dart';
 
-class TimelineStrip extends StatelessWidget {
+class TimelineStrip extends StatefulWidget {
   const TimelineStrip({
     super.key,
     required this.clips,
@@ -27,6 +27,10 @@ class TimelineStrip extends StatelessWidget {
     required this.onTrimDelta,
     required this.onSplitAtPlayhead,
     required this.onDeleteSelected,
+    this.onMoveClipEarlier,
+    this.onMoveClipLater,
+    this.onDemoteClipToTrack,
+    this.onFlipMainWithOverlayTrack,
     required this.onDropTransition,
     this.textOverlays = const [],
     this.overlayTracks = const [],
@@ -37,21 +41,31 @@ class TimelineStrip extends StatelessWidget {
     this.onTextOverlayTap,
     this.onTextOverlayShift,
     this.onTextOverlayTrim,
+    this.onTextOverlayMoveTrack,
+    this.onTextOverlayMoveTo,
     this.onOverlayTrackTap,
     this.onOverlayTrackShift,
     this.onOverlayTrackTrim,
+    this.onOverlayTrackMoveTrack,
+    this.onOverlayTrackMoveTo,
     this.onResizeVideoTrack,
     this.onResizeAudioTrack,
     this.onResizeOverlayTrack,
     this.onResizeTextTrack,
     this.onMatchBgmVolume,
     this.overlayThumbnails = const {},
+    this.sourceThumbnails = const {},
     this.overlayWaveforms = const {},
     this.lockedTracks = const {},
     this.hiddenTracks = const {},
     this.onToggleTrackLock,
     this.onToggleTrackVisibility,
+    this.isMainAudioMuted = false,
+    this.onToggleMainAudioMute,
+    this.mutedAudioTracks = const {},
+    this.onToggleAudioTrackMute,
     this.onOpenTrackFx,
+    this.onOpenAudioTrackFx,
     this.onSwapTrackLayers,
     this.markersMs = const [],
     this.onAddMarker,
@@ -75,6 +89,10 @@ class TimelineStrip extends StatelessWidget {
   final void Function({int startDeltaMs, int endDeltaMs}) onTrimDelta;
   final VoidCallback onSplitAtPlayhead;
   final VoidCallback onDeleteSelected;
+  final VoidCallback? onMoveClipEarlier;
+  final VoidCallback? onMoveClipLater;
+  final ValueChanged<int>? onDemoteClipToTrack;
+  final ValueChanged<int>? onFlipMainWithOverlayTrack;
   final void Function(int clipIndex, TransitionType type) onDropTransition;
   final List<TextOverlay> textOverlays;
   final List<OverlayTrackItem> overlayTracks;
@@ -85,21 +103,31 @@ class TimelineStrip extends StatelessWidget {
   final ValueChanged<TextOverlay>? onTextOverlayTap;
   final void Function(String id, int deltaMs)? onTextOverlayShift;
   final void Function(String id, {int startDeltaMs, int endDeltaMs})? onTextOverlayTrim;
+  final void Function(String id, int trackDelta)? onTextOverlayMoveTrack;
+  final void Function(String id, int targetTrackIndex, int targetStartTimeMs)? onTextOverlayMoveTo;
   final ValueChanged<OverlayTrackItem>? onOverlayTrackTap;
   final void Function(String id, int deltaMs)? onOverlayTrackShift;
   final void Function(String id, {int startDeltaMs, int endDeltaMs})? onOverlayTrackTrim;
+  final void Function(String id, int trackDelta)? onOverlayTrackMoveTrack;
+  final void Function(String id, int targetTrackIndex, int targetStartTimeMs)? onOverlayTrackMoveTo;
   final ValueChanged<double>? onResizeVideoTrack;
   final ValueChanged<double>? onResizeAudioTrack;
   final ValueChanged<double>? onResizeOverlayTrack;
   final ValueChanged<double>? onResizeTextTrack;
   final VoidCallback? onMatchBgmVolume;
   final Map<String, List<Uint8List>> overlayThumbnails;
+  final Map<String, List<Uint8List>> sourceThumbnails;
   final Map<String, List<double>> overlayWaveforms;
   final Set<int> lockedTracks;
   final Set<int> hiddenTracks;
   final ValueChanged<int>? onToggleTrackLock;
   final ValueChanged<int>? onToggleTrackVisibility;
+  final bool isMainAudioMuted;
+  final VoidCallback? onToggleMainAudioMute;
+  final Set<int> mutedAudioTracks;
+  final ValueChanged<int>? onToggleAudioTrackMute;
   final VoidCallback? onOpenTrackFx;
+  final VoidCallback? onOpenAudioTrackFx;
   final void Function(int fromTrackIndex, int toTrackIndex)? onSwapTrackLayers;
   final List<int> markersMs;
   final VoidCallback? onAddMarker;
@@ -134,6 +162,151 @@ class TimelineStrip extends StatelessWidget {
   }
 
   @override
+  State<TimelineStrip> createState() => _TimelineStripState();
+}
+
+class _DragHighlightData {
+  const _DragHighlightData(this.kind, this.trackIdx, this.isFree);
+  final String kind;
+  final int trackIdx;
+  final bool isFree;
+}
+
+class _TimelineStripState extends State<TimelineStrip> {
+  final ValueNotifier<_DragHighlightData?> _dragHighlight =
+      ValueNotifier<_DragHighlightData?>(null);
+
+  @override
+  void dispose() {
+    _dragHighlight.dispose();
+    super.dispose();
+  }
+
+  void _setDragHighlight(String kind, int? trackIdx, bool canDrop) {
+    final prev = _dragHighlight.value;
+    if (trackIdx == null) {
+      if (prev != null) _dragHighlight.value = null;
+      return;
+    }
+    if (prev != null &&
+        prev.kind == kind &&
+        prev.trackIdx == trackIdx &&
+        prev.isFree == canDrop) {
+      return;
+    }
+    _dragHighlight.value = _DragHighlightData(kind, trackIdx, canDrop);
+  }
+
+  void _clearDragHighlight() {
+    if (_dragHighlight.value != null) {
+      _dragHighlight.value = null;
+    }
+  }
+
+  List<VideoClip> get clips => widget.clips;
+  int get selectedClipIndex => widget.selectedClipIndex;
+  int get playheadMs => widget.playheadMs;
+  int get totalDurationMs => widget.totalDurationMs;
+  double get timelineZoom => widget.timelineZoom;
+  List<Uint8List> get thumbnails => widget.thumbnails;
+  List<double> get audioWaveform => widget.audioWaveform;
+  bool get canDeleteSelected => widget.canDeleteSelected;
+  ValueChanged<int> get onClipSelected => widget.onClipSelected;
+  ValueChanged<int> get onSeek => widget.onSeek;
+  VoidCallback get onZoomIn => widget.onZoomIn;
+  VoidCallback get onZoomOut => widget.onZoomOut;
+  VoidCallback get onFitZoom => widget.onFitZoom;
+  void Function({int startDeltaMs, int endDeltaMs}) get onTrimDelta => widget.onTrimDelta;
+  VoidCallback get onSplitAtPlayhead => widget.onSplitAtPlayhead;
+  VoidCallback get onDeleteSelected => widget.onDeleteSelected;
+  VoidCallback? get onMoveClipEarlier => widget.onMoveClipEarlier;
+  VoidCallback? get onMoveClipLater => widget.onMoveClipLater;
+  ValueChanged<int>? get onDemoteClipToTrack => widget.onDemoteClipToTrack;
+  ValueChanged<int>? get onFlipMainWithOverlayTrack => widget.onFlipMainWithOverlayTrack;
+  void Function(int clipIndex, TransitionType type) get onDropTransition => widget.onDropTransition;
+  List<TextOverlay> get textOverlays => widget.textOverlays;
+  List<OverlayTrackItem> get overlayTracks => widget.overlayTracks;
+  double get videoTrackHeight => widget.videoTrackHeight;
+  double get audioTrackHeight => widget.audioTrackHeight;
+  double get overlayTrackHeight => widget.overlayTrackHeight;
+  double get textTrackHeight => widget.textTrackHeight;
+  ValueChanged<TextOverlay>? get onTextOverlayTap => widget.onTextOverlayTap;
+  void Function(String id, int deltaMs)? get onTextOverlayShift => widget.onTextOverlayShift;
+  void Function(String id, {int startDeltaMs, int endDeltaMs})? get onTextOverlayTrim => widget.onTextOverlayTrim;
+  void Function(String id, int trackDelta)? get onTextOverlayMoveTrack => widget.onTextOverlayMoveTrack;
+  void Function(String id, int targetTrackIndex, int targetStartTimeMs)? get onTextOverlayMoveTo => widget.onTextOverlayMoveTo;
+  ValueChanged<OverlayTrackItem>? get onOverlayTrackTap => widget.onOverlayTrackTap;
+  void Function(String id, int deltaMs)? get onOverlayTrackShift => widget.onOverlayTrackShift;
+  void Function(String id, {int startDeltaMs, int endDeltaMs})? get onOverlayTrackTrim => widget.onOverlayTrackTrim;
+  void Function(String id, int trackDelta)? get onOverlayTrackMoveTrack => widget.onOverlayTrackMoveTrack;
+  void Function(String id, int targetTrackIndex, int targetStartTimeMs)? get onOverlayTrackMoveTo => widget.onOverlayTrackMoveTo;
+  ValueChanged<double>? get onResizeVideoTrack => widget.onResizeVideoTrack;
+  ValueChanged<double>? get onResizeAudioTrack => widget.onResizeAudioTrack;
+  ValueChanged<double>? get onResizeOverlayTrack => widget.onResizeOverlayTrack;
+  ValueChanged<double>? get onResizeTextTrack => widget.onResizeTextTrack;
+  VoidCallback? get onMatchBgmVolume => widget.onMatchBgmVolume;
+  Map<String, List<Uint8List>> get overlayThumbnails => widget.overlayThumbnails;
+  Map<String, List<Uint8List>> get sourceThumbnails => widget.sourceThumbnails;
+  Map<String, List<double>> get overlayWaveforms => widget.overlayWaveforms;
+  Set<int> get lockedTracks => widget.lockedTracks;
+  Set<int> get hiddenTracks => widget.hiddenTracks;
+  ValueChanged<int>? get onToggleTrackLock => widget.onToggleTrackLock;
+  ValueChanged<int>? get onToggleTrackVisibility => widget.onToggleTrackVisibility;
+  bool get isMainAudioMuted => widget.isMainAudioMuted;
+  VoidCallback? get onToggleMainAudioMute => widget.onToggleMainAudioMute;
+  Set<int> get mutedAudioTracks => widget.mutedAudioTracks;
+  ValueChanged<int>? get onToggleAudioTrackMute => widget.onToggleAudioTrackMute;
+  VoidCallback? get onOpenTrackFx => widget.onOpenTrackFx;
+  VoidCallback? get onOpenAudioTrackFx => widget.onOpenAudioTrackFx;
+  void Function(int fromTrackIndex, int toTrackIndex)? get onSwapTrackLayers => widget.onSwapTrackLayers;
+  List<int> get markersMs => widget.markersMs;
+  VoidCallback? get onAddMarker => widget.onAddMarker;
+  ValueChanged<int>? get onRemoveMarker => widget.onRemoveMarker;
+  String? get selectedOverlayId => widget.selectedOverlayId;
+
+  String _formatTimecode(int ms) => widget._formatTimecode(ms);
+  String _formatMs(int ms) => widget._formatMs(ms);
+  String _formatShortSec(int ms) => widget._formatShortSec(ms);
+
+  bool _isTextSlotFree(int targetTrack, int startMs, int endMs, String excludeId) {
+    if (targetTrack < 0 || targetTrack > 19) return false;
+    return !textOverlays.any((o) {
+      if (o.id == excludeId) return false;
+      if (o.trackIndex != targetTrack) return false;
+      return startMs < o.endTimeMs && endMs > o.startTimeMs;
+    });
+  }
+
+  bool _isOverlaySlotFree(
+    OverlayTrackType type,
+    int targetTrack,
+    int startMs,
+    int endMs,
+    String excludeId,
+  ) {
+    if (targetTrack < 0 || targetTrack > 19) return false;
+    final lockKey = type == OverlayTrackType.audio ? 100 + targetTrack : targetTrack + 2;
+    if (lockedTracks.contains(lockKey)) return false;
+    return !overlayTracks.any((t) {
+      if (t.id == excludeId) return false;
+      if (t.type != type) return false;
+      if (t.trackIndex != targetTrack) return false;
+      return startMs < t.endTimeMs && endMs > t.startTimeMs;
+    });
+  }
+
+  Widget _buildHighlightedLane({
+    required String kind,
+    required int trkIdx,
+    required double height,
+    required Widget child,
+  }) {
+    // Full-row highlight removed per UX preference — keep track lanes clean;
+    // Green/Red placeability signaling renders only on the floating ghost card.
+    return SizedBox(height: height, child: child);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final safeTotal = totalDurationMs <= 0 ? 1000 : totalDurationMs;
     final visualTrackIndices = overlayTracks
@@ -148,6 +321,11 @@ class TimelineStrip extends StatelessWidget {
         .toSet()
         .toList()
       ..sort();
+    final textTrackIndices = textOverlays
+        .map((t) => t.trackIndex)
+        .toSet()
+        .toList()
+      ..sort((a, b) => b.compareTo(a)); // Highest text layer on top!
     final progress = (playheadMs / safeTotal).clamp(0.0, 1.0);
     final fallbackSamples = audioWaveform.isNotEmpty
         ? audioWaveform
@@ -225,9 +403,158 @@ class TimelineStrip extends StatelessWidget {
                   ],
                 ],
               ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // Reorder selected cut clip earlier / later on T1
+                      _ActionChipBtn(
+                        icon: Icons.arrow_back_rounded,
+                        label: '',
+                        enabled: clips.length > 1 && selectedClipIndex > 0 && onMoveClipEarlier != null,
+                        color: EditorTheme.textPrimary,
+                        onTap: () => onMoveClipEarlier?.call(),
+                      ),
+                      const SizedBox(width: 4),
+                      _ActionChipBtn(
+                        icon: Icons.arrow_forward_rounded,
+                        label: '',
+                        enabled: clips.length > 1 && selectedClipIndex < clips.length - 1 && onMoveClipLater != null,
+                        color: EditorTheme.textPrimary,
+                        onTap: () => onMoveClipLater?.call(),
+                      ),
+                      if (onDemoteClipToTrack != null) ...[
+                        const SizedBox(width: 5),
+                        _ActionChipBtn(
+                          icon: Icons.north_east_rounded,
+                          label: 'V2',
+                          enabled: clips.length > 1,
+                          color: EditorTheme.secondary,
+                          onTap: () => onDemoteClipToTrack?.call(0),
+                        ),
+                        const SizedBox(width: 4),
+                        _ActionChipBtn(
+                          icon: Icons.north_east_rounded,
+                          label: 'V3',
+                          enabled: clips.length > 1,
+                          color: EditorTheme.secondary,
+                          onTap: () => onDemoteClipToTrack?.call(1),
+                        ),
+                        const SizedBox(width: 3),
+                        PopupMenuButton<int>(
+                          tooltip: 'অন্য ট্র্যাকে শিফট করুন (T2–T6)',
+                          padding: EdgeInsets.zero,
+                          color: EditorTheme.surfaceElevated,
+                          onSelected: (ti) => onDemoteClipToTrack?.call(ti),
+                          itemBuilder: (_) => [
+                            for (int ti = 0; ti < 5; ti++)
+                              PopupMenuItem<int>(
+                                value: ti,
+                                child: Text(
+                                  'Move to T${ti + 2}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: EditorTheme.textPrimary,
+                                  ),
+                                ),
+                              ),
+                          ],
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: EditorTheme.surfaceElevated,
+                              borderRadius: BorderRadius.circular(5),
+                              border: Border.all(
+                                color: clips.length > 1
+                                    ? EditorTheme.secondary.withValues(alpha: 0.5)
+                                    : EditorTheme.border,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.layers_rounded,
+                                  size: 12,
+                                  color: clips.length > 1
+                                      ? EditorTheme.secondary
+                                      : EditorTheme.textSecondary.withValues(alpha: 0.5),
+                                ),
+                                const SizedBox(width: 2),
+                                Text(
+                                  'T+',
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: clips.length > 1
+                                        ? EditorTheme.secondary
+                                        : EditorTheme.textSecondary.withValues(alpha: 0.5),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (onFlipMainWithOverlayTrack != null && visualTrackIndices.isNotEmpty) ...[
+                        const SizedBox(width: 4),
+                        PopupMenuButton<int>(
+                          tooltip: 'T1-এর সাথে অন্য ট্র্যাক সুইচ/ফ্লিপ করুন',
+                          padding: EdgeInsets.zero,
+                          color: EditorTheme.surfaceElevated,
+                          onSelected: (ti) => onFlipMainWithOverlayTrack?.call(ti),
+                          itemBuilder: (_) => [
+                            for (final ti in visualTrackIndices)
+                              PopupMenuItem<int>(
+                                value: ti,
+                                child: Text(
+                                  'Flip V1 ⇄ V${ti + 2}',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: EditorTheme.textPrimary,
+                                  ),
+                                ),
+                              ),
+                          ],
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: EditorTheme.surfaceElevated,
+                              borderRadius: BorderRadius.circular(5),
+                              border: Border.all(
+                                color: EditorTheme.accent.withValues(alpha: 0.55),
+                              ),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.swap_vert_rounded,
+                                  size: 12,
+                                  color: EditorTheme.accent,
+                                ),
+                                SizedBox(width: 2),
+                                Text(
+                                  'Flip',
+                                  style: TextStyle(
+                                    fontSize: 9.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: EditorTheme.accent,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: 5),
                   // Cut / Split at exact playhead
                   _ActionChipBtn(
                     icon: Icons.content_cut_rounded,
@@ -281,6 +608,7 @@ class TimelineStrip extends StatelessWidget {
                   ),
                 ],
               ),
+              ),
             ],
           ),
           const SizedBox(height: 6),
@@ -305,18 +633,31 @@ class TimelineStrip extends StatelessWidget {
               Column(
                 children: [
                   const SizedBox(height: 22),
-                  if (textOverlays.isNotEmpty) ...[
-                    _TrackLabelBadge(
-                      icon: Icons.text_fields_rounded,
-                      label: 'TXT',
-                      height: textTrackHeight,
-                      color: const Color(0xFFF59E0B),
-                      onResizeVertical: onResizeTextTrack,
-                    ),
-                    const SizedBox(height: 5),
-                  ],
+                  ...textTrackIndices.map((trkIdx) => Padding(
+                        padding: const EdgeInsets.only(bottom: 5),
+                        child: _TrackLabelBadge(
+                          icon: Icons.text_fields_rounded,
+                          label: trkIdx == 0 ? 'TXT' : 'TXT${trkIdx + 1}',
+                          height: textTrackHeight,
+                          color: const Color(0xFFF59E0B),
+                          onResizeVertical: onResizeTextTrack,
+                        ),
+                      )),
                   ...visualTrackIndices.map((trkIdx) {
                     final num = trkIdx + 2;
+                    final trkItems = overlayTracks.where(
+                      (t) =>
+                          (t.type == OverlayTrackType.video ||
+                              t.type == OverlayTrackType.image) &&
+                          t.trackIndex == trkIdx,
+                    );
+                    final hasCombinedAV = trkItems.any(
+                      (t) =>
+                          t.type == OverlayTrackType.video &&
+                          !t.isAudioDetached &&
+                          !t.isMuted,
+                    );
+                    final badgeLabel = hasCombinedAV ? 'T$num' : 'V$num';
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 5),
                       child: DragTarget<int>(
@@ -325,7 +666,7 @@ class TimelineStrip extends StatelessWidget {
                         builder: (ctx, cands, _) {
                           final badge = _TrackLabelBadge(
                             icon: Icons.drag_indicator_rounded,
-                            label: 'T$num',
+                            label: badgeLabel,
                             height: overlayTrackHeight,
                             color: cands.isNotEmpty
                                 ? EditorTheme.accent
@@ -353,7 +694,7 @@ class TimelineStrip extends StatelessWidget {
                   }),
                   _TrackLabelBadge(
                     icon: Icons.videocam_outlined,
-                    label: 'T1',
+                    label: 'V1',
                     height: videoTrackHeight,
                     color: const Color(0xFF14B8A6),
                     onResizeVertical: onResizeVideoTrack,
@@ -366,20 +707,31 @@ class TimelineStrip extends StatelessWidget {
                   const SizedBox(height: 5),
                   _TrackLabelBadge(
                     icon: Icons.graphic_eq_rounded,
-                    label: 'T3',
+                    label: 'A1',
                     height: audioTrackHeight,
                     color: EditorTheme.secondary,
                     onResizeVertical: onResizeAudioTrack,
+                    isAudioTrack: true,
+                    isLocked: lockedTracks.contains(99),
+                    isHidden: isMainAudioMuted,
+                    onToggleLock: () => onToggleTrackLock?.call(99),
+                    onToggleVisibility: () => onToggleMainAudioMute?.call(),
+                    onOpenFx: onOpenAudioTrackFx ?? onOpenTrackFx,
                   ),
                   ...audioTrackIndices.map((trkIdx) => Padding(
                     padding: const EdgeInsets.only(top: 5),
                     child: _TrackLabelBadge(
                       icon: Icons.music_note_rounded,
-                      label: 'A${trkIdx + 1}',
+                      label: 'A${trkIdx + 2}',
                       height: overlayTrackHeight,
                       color: const Color(0xFF14B8A6),
                       onResizeVertical: onResizeOverlayTrack,
-                      onOpenFx: onOpenTrackFx,
+                      isAudioTrack: true,
+                      isLocked: lockedTracks.contains(100 + trkIdx),
+                      isHidden: mutedAudioTracks.contains(trkIdx),
+                      onToggleLock: () => onToggleTrackLock?.call(100 + trkIdx),
+                      onToggleVisibility: () => onToggleAudioTrackMute?.call(trkIdx),
+                      onOpenFx: onOpenAudioTrackFx ?? onOpenTrackFx,
                     ),
                   )),
                 ],
@@ -459,52 +811,85 @@ class TimelineStrip extends StatelessWidget {
                                   ),
                                   const SizedBox(height: 4),
 
-                                  // 1b. Text / Title Track
-                                  if (textOverlays.isNotEmpty) ...[
-                                    SizedBox(
-                                      height: textTrackHeight,
-                                      child: Stack(
-                                        children: textOverlays.map((ov) {
-                                          final left = (ov.startTimeMs / safeTotal) * contentWidth;
-                                          final width = math.max(
-                                            26.0,
-                                            ((ov.endTimeMs - ov.startTimeMs) / safeTotal) * contentWidth,
-                                          );
-                                          return Positioned(
-                                            left: left.clamp(0.0, math.max(0.0, contentWidth - 16)),
-                                            width: width,
-                                            top: 0,
-                                            bottom: 0,
-                                            child: _ResizableTimelineBlock(
-                                              label: ov.text,
-                                              color: const Color(0xFF3B5BDB),
-                                              icon: Icons.title_rounded,
-                                              tooltipMessage: '${ov.text}\nStart Time: ${_formatTimecode(ov.startTimeMs)}\nEnd Time: ${_formatTimecode(ov.endTimeMs)}\nDuration: ${_formatTimecode(ov.endTimeMs - ov.startTimeMs)}',
-                                              onTap: () => onTextOverlayTap?.call(ov),
-                                              onMoveDeltaPx: (dx) => onTextOverlayShift?.call(
-                                                ov.id,
-                                                (dx * msPerPixel).round(),
-                                              ),
-                                              onTrimStartDeltaPx: (dx) => onTextOverlayTrim?.call(
-                                                ov.id,
-                                                startDeltaMs: (dx * msPerPixel).round(),
-                                              ),
-                                              onTrimEndDeltaPx: (dx) => onTextOverlayTrim?.call(
-                                                ov.id,
-                                                endDeltaMs: (dx * msPerPixel).round(),
-                                              ),
-                                            ),
-                                          );
-                                        }).toList(),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 5),
-                                  ],
+                                  // 1b. Separate non-overlapping Text / Title Tracks (TXT, TXT2, ...)
+                                  ...textTrackIndices.map((trkIdx) => Padding(
+                                        padding: const EdgeInsets.only(bottom: 5),
+                                        child: _buildHighlightedLane(
+                                          kind: 'text',
+                                          trkIdx: trkIdx,
+                                          height: textTrackHeight,
+                                          child: Stack(
+                                            children: textOverlays
+                                                .where((ov) => ov.trackIndex == trkIdx)
+                                                .map((ov) {
+                                              final left = (ov.startTimeMs / safeTotal) * contentWidth;
+                                              final width = math.max(
+                                                26.0,
+                                                ((ov.endTimeMs - ov.startTimeMs) / safeTotal) * contentWidth,
+                                              );
+                                              final dur = ov.endTimeMs - ov.startTimeMs;
+                                              return Positioned(
+                                                left: left.clamp(0.0, math.max(0.0, contentWidth - 16)),
+                                                width: width,
+                                                top: 0,
+                                                bottom: 0,
+                                                child: _ResizableTimelineBlock(
+                                                  label: ov.text,
+                                                  color: const Color(0xFF3B5BDB),
+                                                  icon: Icons.title_rounded,
+                                                  tooltipMessage: '${ov.text}\nTrack: ${trkIdx == 0 ? 'TXT' : 'TXT${trkIdx + 1}'}\nStart Time: ${_formatTimecode(ov.startTimeMs)}\nEnd Time: ${_formatTimecode(ov.endTimeMs)}\nDuration: ${_formatTimecode(dur)}',
+                                                  onTap: () => onTextOverlayTap?.call(ov),
+                                                  onMoveDeltaPx: (dx) => onTextOverlayShift?.call(
+                                                    ov.id,
+                                                    (dx * msPerPixel).round(),
+                                                  ),
+                                                  onTrimStartDeltaPx: (dx) => onTextOverlayTrim?.call(
+                                                    ov.id,
+                                                    startDeltaMs: (dx * msPerPixel).round(),
+                                                  ),
+                                                  onTrimEndDeltaPx: (dx) => onTextOverlayTrim?.call(
+                                                    ov.id,
+                                                    endDeltaMs: (dx * msPerPixel).round(),
+                                                  ),
+                                                  onMoveTrackDelta: (delta) =>
+                                                      onTextOverlayMoveTrack?.call(ov.id, delta),
+                                                  trackDragConfig: _TrackDragConfig(
+                                                    currentTrackIndex: ov.trackIndex,
+                                                    rowStepPx: textTrackHeight + 5,
+                                                    invertVerticalDirection: true,
+                                                    trackLabelBuilder: (t) => t == 0 ? 'TXT' : 'TXT${t + 1}',
+                                                    canDropAt: (targetTrack, dxPx) {
+                                                      final nextStart = (ov.startTimeMs + (dxPx * msPerPixel).round())
+                                                          .clamp(0, (safeTotal - dur).clamp(0, safeTotal));
+                                                      return _isTextSlotFree(targetTrack, nextStart, nextStart + dur, ov.id);
+                                                    },
+                                                    onPreviewChanged: (targetTrack, canDrop) =>
+                                                        _setDragHighlight('text', targetTrack, canDrop),
+                                                    onCommitDrop: (targetTrack, dxPx) {
+                                                      _clearDragHighlight();
+                                                      final nextStart = (ov.startTimeMs + (dxPx * msPerPixel).round())
+                                                          .clamp(0, (safeTotal - dur).clamp(0, safeTotal));
+                                                      if (onTextOverlayMoveTo != null) {
+                                                        onTextOverlayMoveTo!(ov.id, targetTrack, nextStart);
+                                                      } else {
+                                                        onTextOverlayMoveTrack?.call(ov.id, targetTrack - ov.trackIndex);
+                                                      }
+                                                    },
+                                                    onDragEndClear: _clearDragHighlight,
+                                                  ),
+                                                ),
+                                              );
+                                            }).toList(),
+                                          ),
+                                        ),
+                                      )),
 
                                   // 1c. Separate row per video/image layer (T2, T3, T4...)
                                   ...visualTrackIndices.map((trkIdx) => Padding(
                                     padding: const EdgeInsets.only(bottom: 5),
-                                    child: SizedBox(
+                                    child: _buildHighlightedLane(
+                                      kind: 'visual',
+                                      trkIdx: trkIdx,
                                       height: overlayTrackHeight,
                                       child: Stack(
                                         children: overlayTracks
@@ -518,6 +903,7 @@ class TimelineStrip extends StatelessWidget {
                                             28.0,
                                             ((item.endTimeMs - item.startTimeMs) / safeTotal) * contentWidth,
                                           );
+                                          final dur = item.endTimeMs - item.startTimeMs;
                                           return Positioned(
                                             left: left.clamp(0.0, math.max(0.0, contentWidth - 16)),
                                             width: width,
@@ -553,6 +939,38 @@ class TimelineStrip extends StatelessWidget {
                                                 item.id,
                                                 endDeltaMs: (dx * msPerPixel).round(),
                                               ),
+                                              onMoveTrackDelta: (delta) =>
+                                                  onOverlayTrackMoveTrack?.call(item.id, delta),
+                                              trackDragConfig: _TrackDragConfig(
+                                                currentTrackIndex: item.trackIndex,
+                                                rowStepPx: overlayTrackHeight + 5,
+                                                invertVerticalDirection: true,
+                                                trackLabelBuilder: (t) => 'T${t + 2}',
+                                                canDropAt: (targetTrack, dxPx) {
+                                                  final nextStart = (item.startTimeMs + (dxPx * msPerPixel).round())
+                                                      .clamp(0, (safeTotal - dur).clamp(0, safeTotal));
+                                                  return _isOverlaySlotFree(
+                                                    item.type,
+                                                    targetTrack,
+                                                    nextStart,
+                                                    nextStart + dur,
+                                                    item.id,
+                                                  );
+                                                },
+                                                onPreviewChanged: (targetTrack, canDrop) =>
+                                                    _setDragHighlight('visual', targetTrack, canDrop),
+                                                onCommitDrop: (targetTrack, dxPx) {
+                                                  _clearDragHighlight();
+                                                  final nextStart = (item.startTimeMs + (dxPx * msPerPixel).round())
+                                                      .clamp(0, (safeTotal - dur).clamp(0, safeTotal));
+                                                  if (onOverlayTrackMoveTo != null) {
+                                                    onOverlayTrackMoveTo!(item.id, targetTrack, nextStart);
+                                                  } else {
+                                                    onOverlayTrackMoveTrack?.call(item.id, targetTrack - item.trackIndex);
+                                                  }
+                                                },
+                                                onDragEndClear: _clearDragHighlight,
+                                              ),
                                             ),
                                           );
                                         }).toList(),
@@ -580,13 +998,12 @@ class TimelineStrip extends StatelessWidget {
                                         final endRatio = (clip.trimEndMs /
                                                 math.max(1, clip.sourceDurationMs))
                                             .clamp(startRatio + 0.02, 1.0);
-                                        final clipThumbs = thumbnails.isEmpty
-                                            ? const <Uint8List>[]
-                                            : _sliceList(
-                                                thumbnails,
-                                                startRatio,
-                                                endRatio,
-                                              );
+                                        final perSource = sourceThumbnails[clip.sourcePath];
+                                        final clipThumbs = (perSource != null && perSource.isNotEmpty)
+                                            ? _sliceList(perSource, startRatio, endRatio)
+                                            : (thumbnails.isEmpty
+                                                ? const <Uint8List>[]
+                                                : _sliceList(thumbnails, startRatio, endRatio));
 
                                         return Positioned(
                                           left: layout.left,
@@ -885,7 +1302,9 @@ class TimelineStrip extends StatelessWidget {
                                   ),
                                   ...audioTrackIndices.map((trkIdx) => Padding(
                                     padding: const EdgeInsets.only(top: 5),
-                                    child: SizedBox(
+                                    child: _buildHighlightedLane(
+                                      kind: 'audio',
+                                      trkIdx: trkIdx,
                                       height: overlayTrackHeight,
                                       child: Stack(
                                         children: overlayTracks
@@ -898,6 +1317,7 @@ class TimelineStrip extends StatelessWidget {
                                             28.0,
                                             ((item.endTimeMs - item.startTimeMs) / safeTotal) * contentWidth,
                                           );
+                                          final dur = item.endTimeMs - item.startTimeMs;
                                           return Positioned(
                                             left: left.clamp(0.0, math.max(0.0, contentWidth - 16)),
                                             width: width,
@@ -923,6 +1343,38 @@ class TimelineStrip extends StatelessWidget {
                                               onTrimEndDeltaPx: (dx) => onOverlayTrackTrim?.call(
                                                 item.id,
                                                 endDeltaMs: (dx * msPerPixel).round(),
+                                              ),
+                                              onMoveTrackDelta: (delta) =>
+                                                  onOverlayTrackMoveTrack?.call(item.id, delta),
+                                              trackDragConfig: _TrackDragConfig(
+                                                currentTrackIndex: item.trackIndex,
+                                                rowStepPx: overlayTrackHeight + 5,
+                                                invertVerticalDirection: false,
+                                                trackLabelBuilder: (t) => 'A${t + 1}',
+                                                canDropAt: (targetTrack, dxPx) {
+                                                  final nextStart = (item.startTimeMs + (dxPx * msPerPixel).round())
+                                                      .clamp(0, (safeTotal - dur).clamp(0, safeTotal));
+                                                  return _isOverlaySlotFree(
+                                                    OverlayTrackType.audio,
+                                                    targetTrack,
+                                                    nextStart,
+                                                    nextStart + dur,
+                                                    item.id,
+                                                  );
+                                                },
+                                                onPreviewChanged: (targetTrack, canDrop) =>
+                                                    _setDragHighlight('audio', targetTrack, canDrop),
+                                                onCommitDrop: (targetTrack, dxPx) {
+                                                  _clearDragHighlight();
+                                                  final nextStart = (item.startTimeMs + (dxPx * msPerPixel).round())
+                                                      .clamp(0, (safeTotal - dur).clamp(0, safeTotal));
+                                                  if (onOverlayTrackMoveTo != null) {
+                                                    onOverlayTrackMoveTo!(item.id, targetTrack, nextStart);
+                                                  } else {
+                                                    onOverlayTrackMoveTrack?.call(item.id, targetTrack - item.trackIndex);
+                                                  }
+                                                },
+                                                onDragEndClear: _clearDragHighlight,
                                               ),
                                             ),
                                           );
@@ -1285,6 +1737,7 @@ class _TrackLabelBadge extends StatelessWidget {
     this.onResizeVertical,
     this.isLocked = false,
     this.isHidden = false,
+    this.isAudioTrack = false,
     this.onToggleLock,
     this.onToggleVisibility,
     this.onOpenFx,
@@ -1297,6 +1750,7 @@ class _TrackLabelBadge extends StatelessWidget {
   final ValueChanged<double>? onResizeVertical;
   final bool isLocked;
   final bool isHidden;
+  final bool isAudioTrack;
   final VoidCallback? onToggleLock;
   final VoidCallback? onToggleVisibility;
   final VoidCallback? onOpenFx;
@@ -1365,9 +1819,13 @@ class _TrackLabelBadge extends StatelessWidget {
                     InkWell(
                       onTap: onToggleVisibility,
                       child: Icon(
-                        isHidden ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                        isAudioTrack
+                            ? (isHidden ? Icons.volume_off_rounded : Icons.volume_up_rounded)
+                            : (isHidden ? Icons.visibility_off_outlined : Icons.visibility_outlined),
                         size: 12,
-                        color: isHidden ? Colors.redAccent : EditorTheme.textSecondary,
+                        color: isHidden
+                            ? (isAudioTrack ? const Color(0xFFF59E0B) : Colors.redAccent)
+                            : EditorTheme.textSecondary,
                       ),
                     ),
                   ],
@@ -1381,7 +1839,29 @@ class _TrackLabelBadge extends StatelessWidget {
   }
 }
 
-class _ResizableTimelineBlock extends StatelessWidget {
+class _TrackDragConfig {
+  const _TrackDragConfig({
+    required this.currentTrackIndex,
+    required this.rowStepPx,
+    required this.invertVerticalDirection,
+    required this.trackLabelBuilder,
+    required this.canDropAt,
+    required this.onPreviewChanged,
+    required this.onCommitDrop,
+    required this.onDragEndClear,
+  });
+
+  final int currentTrackIndex;
+  final double rowStepPx;
+  final bool invertVerticalDirection;
+  final String Function(int trackIndex) trackLabelBuilder;
+  final bool Function(int targetTrackIndex, double deltaXPx) canDropAt;
+  final void Function(int? targetTrackIndex, bool canDrop) onPreviewChanged;
+  final void Function(int targetTrackIndex, double deltaXPx) onCommitDrop;
+  final VoidCallback onDragEndClear;
+}
+
+class _ResizableTimelineBlock extends StatefulWidget {
   const _ResizableTimelineBlock({
     required this.label,
     required this.color,
@@ -1390,6 +1870,8 @@ class _ResizableTimelineBlock extends StatelessWidget {
     required this.onMoveDeltaPx,
     required this.onTrimStartDeltaPx,
     required this.onTrimEndDeltaPx,
+    this.onMoveTrackDelta,
+    this.trackDragConfig,
     this.thumbnails = const [],
     this.waveform = const [],
     this.keyframeRatios = const [],
@@ -1405,6 +1887,8 @@ class _ResizableTimelineBlock extends StatelessWidget {
   final ValueChanged<double> onMoveDeltaPx;
   final ValueChanged<double> onTrimStartDeltaPx;
   final ValueChanged<double> onTrimEndDeltaPx;
+  final ValueChanged<int>? onMoveTrackDelta;
+  final _TrackDragConfig? trackDragConfig;
   final List<Uint8List> thumbnails;
   final List<double> waveform;
   final List<double> keyframeRatios;
@@ -1413,19 +1897,282 @@ class _ResizableTimelineBlock extends StatelessWidget {
   final bool isSelected;
 
   @override
+  State<_ResizableTimelineBlock> createState() => _ResizableTimelineBlockState();
+}
+
+class _ResizableTimelineBlockState extends State<_ResizableTimelineBlock> {
+  OverlayEntry? _ghostEntry;
+  bool _isDraggingTrack = false;
+  bool _modeLockedHorizontal = false;
+  bool _modeDecided = false;
+  Offset _startGlobalPos = Offset.zero;
+  Offset _currentGlobalPos = Offset.zero;
+  int _targetTrack = 0;
+  bool _canDrop = true;
+  double _accumDx = 0.0;
+
+  @override
+  void dispose() {
+    _removeGhost();
+    super.dispose();
+  }
+
+  void _removeGhost() {
+    _ghostEntry?.remove();
+    _ghostEntry = null;
+  }
+
+  void _onPanStart(DragStartDetails d) {
+    _startGlobalPos = d.globalPosition;
+    _currentGlobalPos = d.globalPosition;
+    _accumDx = 0.0;
+    _modeDecided = false;
+    _modeLockedHorizontal = false;
+    final cfg = widget.trackDragConfig;
+    if (cfg != null) {
+      _targetTrack = cfg.currentTrackIndex;
+      _canDrop = true;
+    }
+  }
+
+  void _onPanUpdate(DragUpdateDetails d) {
+    final cfg = widget.trackDragConfig;
+    _currentGlobalPos = d.globalPosition;
+    final totalDx = _currentGlobalPos.dx - _startGlobalPos.dx;
+    final totalDy = _currentGlobalPos.dy - _startGlobalPos.dy;
+    _accumDx = totalDx;
+
+    if (cfg == null) {
+      widget.onMoveDeltaPx(d.delta.dx);
+      return;
+    }
+
+    final step = cfg.rowStepPx <= 0 ? 32.0 : cfg.rowStepPx;
+    final rawSteps = (totalDy / step).round();
+    final trackDelta = cfg.invertVerticalDirection ? -rawSteps : rawSteps;
+    final nextTrack = (cfg.currentTrackIndex + trackDelta).clamp(0, 19);
+    final movingToOtherTrack = nextTrack != cfg.currentTrackIndex;
+
+    _targetTrack = nextTrack;
+    _canDrop = cfg.canDropAt(_targetTrack, _accumDx);
+
+    if (!movingToOtherTrack) {
+      // Smooth SOLID horizontal movement along the current track row (no distracting ghost).
+      if (_isDraggingTrack) {
+        _removeGhost();
+        setState(() => _isDraggingTrack = false);
+      }
+      widget.onMoveDeltaPx(d.delta.dx);
+      return;
+    }
+
+    // Show ghost thumbnail ONLY when dragging onto another track row!
+    if (!_isDraggingTrack) {
+      setState(() => _isDraggingTrack = true);
+      _showGhostOverlay();
+    } else {
+      _ghostEntry?.markNeedsBuild();
+    }
+  }
+
+  void _onPanEnd() {
+    final cfg = widget.trackDragConfig;
+    _removeGhost();
+    final wasDraggingTrack = _isDraggingTrack;
+    _modeDecided = false;
+    _modeLockedHorizontal = false;
+    if (mounted && _isDraggingTrack) {
+      setState(() => _isDraggingTrack = false);
+    }
+    if (cfg == null || !wasDraggingTrack) {
+      cfg?.onDragEndClear();
+      return;
+    }
+    final movedTrack = _targetTrack != cfg.currentTrackIndex;
+    if (movedTrack && _canDrop) {
+      cfg.onCommitDrop(_targetTrack, _accumDx);
+    } else {
+      // Not placeable (Red) -> cleanly snap back to original track!
+      cfg.onDragEndClear();
+    }
+  }
+
+  void _onPanCancel() {
+    _removeGhost();
+    _modeDecided = false;
+    _modeLockedHorizontal = false;
+    if (mounted && _isDraggingTrack) {
+      setState(() => _isDraggingTrack = false);
+    }
+    widget.trackDragConfig?.onDragEndClear();
+  }
+
+  void _showGhostOverlay() {
+    _removeGhost();
+    final overlay = Overlay.maybeOf(context);
+    if (overlay == null) return;
+    _ghostEntry = OverlayEntry(
+      builder: (_) {
+        final cfg = widget.trackDragConfig;
+        final signalColor = _canDrop ? const Color(0xFF10B981) : const Color(0xFFEF4444);
+        final statusText = cfg == null
+            ? (_canDrop ? '✓ Placeable' : '✕ Occupied')
+            : (_canDrop
+                ? '✓ Placeable • ${cfg.trackLabelBuilder(_targetTrack)}'
+                : '✕ Occupied • ${cfg.trackLabelBuilder(_targetTrack)}');
+        final hasThumb = widget.thumbnails.isNotEmpty;
+        return Positioned(
+          left: _currentGlobalPos.dx - 70,
+          top: _currentGlobalPos.dy - 46,
+          child: IgnorePointer(
+            child: Material(
+              color: Colors.transparent,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    margin: const EdgeInsets.only(bottom: 3),
+                    decoration: BoxDecoration(
+                      color: signalColor,
+                      borderRadius: BorderRadius.circular(999),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.4),
+                          blurRadius: 6,
+                        ),
+                      ],
+                    ),
+                    child: Text(
+                      statusText,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  Opacity(
+                    opacity: 0.88,
+                    child: Container(
+                      width: 150,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: widget.color.withValues(alpha: 0.38),
+                        borderRadius: BorderRadius.circular(5),
+                        border: Border.all(color: signalColor, width: 2.0),
+                        boxShadow: [
+                          BoxShadow(
+                            color: signalColor.withValues(alpha: 0.45),
+                            blurRadius: 12,
+                          ),
+                        ],
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (hasThumb)
+                            Opacity(
+                              opacity: 0.65,
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: widget.thumbnails
+                                    .take(4)
+                                    .map((bytes) => Expanded(
+                                          child: Image.memory(
+                                            bytes,
+                                            fit: BoxFit.cover,
+                                            gaplessPlayback: true,
+                                          ),
+                                        ))
+                                    .toList(),
+                              ),
+                            )
+                          else if (widget.waveform.isNotEmpty)
+                            CustomPaint(
+                              painter: _MiniWaveformPainter(
+                                samples: widget.waveform,
+                                color: signalColor.withValues(alpha: 0.75),
+                              ),
+                            ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                            alignment: Alignment.centerLeft,
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [
+                                  Colors.black.withValues(alpha: 0.62),
+                                  Colors.black.withValues(alpha: 0.18),
+                                ],
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(widget.icon, size: 12, color: Colors.white),
+                                const SizedBox(width: 4),
+                                Expanded(
+                                  child: Text(
+                                    widget.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    overlay.insert(_ghostEntry!);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final label = widget.label;
+    final color = widget.color;
+    final icon = widget.icon;
+    final onTap = widget.onTap;
+    final onMoveDeltaPx = widget.onMoveDeltaPx;
+    final onTrimStartDeltaPx = widget.onTrimStartDeltaPx;
+    final onTrimEndDeltaPx = widget.onTrimEndDeltaPx;
+    final thumbnails = widget.thumbnails;
+    final waveform = widget.waveform;
+    final keyframeRatios = widget.keyframeRatios;
+    final tooltipMessage = widget.tooltipMessage;
+    final volumeRatio = widget.volumeRatio;
+    final isSelected = widget.isSelected;
     final block = GestureDetector(
       onTap: onTap,
+      behavior: HitTestBehavior.opaque,
       onHorizontalDragUpdate: (d) => onMoveDeltaPx(d.delta.dx),
-      child: Container(
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: isSelected ? 0.34 : 0.24),
-          borderRadius: BorderRadius.circular(1.5),
-          border: Border.all(
-            color: isSelected ? Colors.white : color.withValues(alpha: 0.85),
-            width: isSelected ? 1.4 : 0.65,
+      child: Opacity(
+        opacity: _isDraggingTrack ? 0.35 : 1.0,
+        child: Container(
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: isSelected ? 0.34 : 0.24),
+            borderRadius: BorderRadius.circular(1.5),
+            border: Border.all(
+              color: _isDraggingTrack
+                  ? (_canDrop ? const Color(0xFF10B981) : const Color(0xFFEF4444))
+                  : (isSelected ? Colors.white : color.withValues(alpha: 0.85)),
+              width: (_isDraggingTrack || isSelected) ? 1.4 : 0.65,
+            ),
           ),
-        ),
         child: Stack(
           children: [
             if (thumbnails.isNotEmpty)
@@ -1588,6 +2335,7 @@ class _ResizableTimelineBlock extends StatelessWidget {
             ),
           ],
         ),
+      ),
       ),
     );
     if (tooltipMessage == null || tooltipMessage!.isEmpty) return block;
@@ -2140,6 +2888,14 @@ class _CenteredPlayheadScrollerState extends State<_CenteredPlayheadScroller> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncToPlayhead());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _syncToPlayhead();
+    });
   }
 
   @override

@@ -96,12 +96,75 @@ extension _EditorPreviewCanvasExt on _EditorScreenState {
                                 child: VideoPlayer(_videoController!),
                               ),
                             )
-                          : const Center(
-                              child: Icon(
-                                Icons.play_circle_outline,
-                                size: 54,
-                                color: EditorTheme.textSecondary,
-                              ),
+                          : Center(
+                              child: _hasMissingMedia
+                                  ? Container(
+                                      margin: const EdgeInsets.all(20),
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 18, vertical: 14),
+                                      decoration: BoxDecoration(
+                                        color: EditorTheme.surfaceElevated,
+                                        borderRadius: BorderRadius.circular(14),
+                                        border: Border.all(
+                                          color: EditorTheme.warning,
+                                          width: 1.2,
+                                        ),
+                                      ),
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          const Icon(
+                                            Icons.link_off_rounded,
+                                            size: 36,
+                                            color: EditorTheme.warning,
+                                          ),
+                                          const SizedBox(height: 8),
+                                          const Text(
+                                            'Media Link Missing',
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            (_missingMediaPath ?? '').isEmpty
+                                                ? 'Original video could not be loaded.'
+                                                : (_missingMediaPath!
+                                                    .split(RegExp(r'[/\\]'))
+                                                    .last),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              color: EditorTheme.textSecondary,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 12),
+                                          FilledButton.icon(
+                                            style: FilledButton.styleFrom(
+                                              backgroundColor: EditorTheme.accent,
+                                              foregroundColor: Colors.black,
+                                            ),
+                                            onPressed: () =>
+                                                _relinkMissingVideo(editor),
+                                            icon: const Icon(
+                                                Icons.link_rounded, size: 18),
+                                            label: const Text(
+                                              'Relink Video',
+                                              style: TextStyle(
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    )
+                                  : const Icon(
+                                      Icons.play_circle_outline,
+                                      size: 54,
+                                      color: EditorTheme.textSecondary,
+                                    ),
                             ),
                     ),
                     // Cross-platform color filter tint overlay (ensures instant visibility on Chrome Web too)
@@ -370,7 +433,7 @@ extension _EditorPreviewCanvasExt on _EditorScreenState {
                       ),
                       onUpdateMask: editor.updateMaskOverlay,
                     ),
-                    // Draggable & Editable Text overlays
+                    // Draggable & Editable Text overlays (pure text by default; optional styled background)
                     ...activeOverlays.map(
                       (overlay) => Align(
                         alignment: Alignment(
@@ -384,27 +447,7 @@ extension _EditorPreviewCanvasExt on _EditorScreenState {
                             final ny = (overlay.yRatio + d.delta.dy / 360).clamp(0.05, 0.95);
                             editor.updateTextOverlay(overlay.copyWith(xRatio: nx, yRatio: ny));
                           },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 6,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.black54,
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: const Color(0xFFF59E0B).withValues(alpha: 0.65),
-                              ),
-                            ),
-                            child: Text(
-                              overlay.text,
-                              style: TextStyle(
-                                color: overlay.color,
-                                fontSize: overlay.fontSize,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
+                          child: _buildStyledTextOverlay(overlay),
                         ),
                       ),
                     ),
@@ -419,6 +462,157 @@ extension _EditorPreviewCanvasExt on _EditorScreenState {
     );
   }
 
+
+  Widget _buildStyledTextOverlay(TextOverlay overlay) {
+    final display = overlay.formattedText;
+    final align = switch (overlay.textAlign) {
+      TextAlignMode.left => TextAlign.left,
+      TextAlignMode.center => TextAlign.center,
+      TextAlignMode.right => TextAlign.right,
+    };
+    final decorations = <TextDecoration>[];
+    if (overlay.isUnderline) decorations.add(TextDecoration.underline);
+    if (overlay.isStrikethrough) decorations.add(TextDecoration.lineThrough);
+    final decoration = decorations.isEmpty
+        ? TextDecoration.none
+        : TextDecoration.combine(decorations);
+
+    final shadows = overlay.shadowBlur > 0
+        ? [
+            Shadow(
+              blurRadius: overlay.shadowBlur,
+              color: overlay.shadowColor.withValues(alpha: 0.85),
+              offset: Offset(overlay.shadowOffsetX, overlay.shadowOffsetY),
+            ),
+          ]
+        : const <Shadow>[];
+
+    final family = overlay.fontFamily.trim().isEmpty
+        ? null
+        : overlay.fontFamily.trim();
+
+    final baseStyle = TextStyle(
+      color: overlay.color,
+      fontSize: overlay.fontSize,
+      fontFamily: family,
+      fontWeight: overlay.isBold ? FontWeight.bold : FontWeight.w400,
+      fontStyle: overlay.isItalic ? FontStyle.italic : FontStyle.normal,
+      letterSpacing: overlay.letterSpacing,
+      height: overlay.lineHeight.clamp(0.8, 2.2),
+      decoration: decoration,
+      decorationColor: overlay.color,
+      shadows: shadows,
+    );
+
+    final textWidget = overlay.strokeWidth > 0
+        ? Stack(
+            children: [
+              Text(
+                display,
+                textAlign: align,
+                style: baseStyle.copyWith(
+                  shadows: shadows,
+                  foreground: Paint()
+                    ..style = PaintingStyle.stroke
+                    ..strokeWidth = overlay.strokeWidth * 2
+                    ..strokeJoin = StrokeJoin.round
+                    ..color = overlay.strokeColor,
+                ),
+              ),
+              Text(
+                display,
+                textAlign: align,
+                style: baseStyle.copyWith(shadows: const []),
+              ),
+            ],
+          )
+        : Text(
+            display,
+            textAlign: align,
+            style: baseStyle,
+          );
+
+    Widget content;
+    if (!overlay.showBackground) {
+      content = Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: textWidget,
+      );
+    } else {
+      final op = overlay.bgOpacity.clamp(0.05, 1.0);
+      final customBorder = overlay.bgBorderWidth > 0
+          ? Border.all(
+              color: overlay.bgBorderColor.withValues(alpha: op.clamp(0.4, 1.0)),
+              width: overlay.bgBorderWidth.clamp(0.5, 6.0),
+            )
+          : null;
+      final radius = overlay.bgBorderRadius.clamp(0.0, 40.0);
+      BoxDecoration bgDecoration;
+      switch (overlay.bgStyle) {
+        case TextBgStyle.solid:
+          bgDecoration = BoxDecoration(
+            color: overlay.bgColor.withValues(alpha: op),
+            borderRadius: BorderRadius.circular(radius),
+            border: customBorder,
+          );
+          break;
+        case TextBgStyle.pill:
+          bgDecoration = BoxDecoration(
+            color: overlay.bgColor.withValues(alpha: op),
+            borderRadius: BorderRadius.circular(999),
+            border: customBorder,
+          );
+          break;
+        case TextBgStyle.outline:
+          bgDecoration = BoxDecoration(
+            color: overlay.bgColor.withValues(alpha: (op * 0.25).clamp(0.0, 0.5)),
+            borderRadius: BorderRadius.circular(radius),
+            border: Border.all(
+              color: overlay.bgBorderWidth > 0
+                  ? overlay.bgBorderColor.withValues(alpha: op.clamp(0.4, 1.0))
+                  : overlay.bgColor.withValues(alpha: op.clamp(0.4, 1.0)),
+              width: overlay.bgBorderWidth > 0 ? overlay.bgBorderWidth : 2,
+            ),
+          );
+          break;
+        case TextBgStyle.glass:
+          bgDecoration = BoxDecoration(
+            color: overlay.bgColor.withValues(alpha: (op * 0.45).clamp(0.08, 0.7)),
+            borderRadius: BorderRadius.circular(radius),
+            border: customBorder ??
+                Border.all(
+                  color: Colors.white.withValues(alpha: 0.28),
+                  width: 1,
+                ),
+          );
+          break;
+      }
+      content = Container(
+        padding: EdgeInsets.symmetric(
+          horizontal: overlay.bgPaddingX.clamp(4.0, 40.0),
+          vertical: overlay.bgPaddingY.clamp(2.0, 28.0),
+        ),
+        decoration: bgDecoration,
+        child: textWidget,
+      );
+    }
+
+    if (overlay.rotationDeg.abs() > 0.2) {
+      content = Transform.rotate(
+        angle: overlay.rotationDeg * math.pi / 180.0,
+        child: content,
+      );
+    }
+
+    if (overlay.opacity < 0.99) {
+      content = Opacity(
+        opacity: overlay.opacity.clamp(0.1, 1.0),
+        child: content,
+      );
+    }
+
+    return content;
+  }
 
   Widget _buildBackgroundExportBanner(EditorController editor) {
     final pct = (editor.exportProgress * 100).round().clamp(0, 100);

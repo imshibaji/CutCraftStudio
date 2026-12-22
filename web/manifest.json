@@ -1,11 +1,11 @@
 {
-    "name": "CutCraft",
-    "short_name": "CutCraft",
+    "name": "VideoEditsPro",
+    "short_name": "VideoEditsPro",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0E0F12",
-    "theme_color": "#FF4D6D",
-    "description": "Cross-platform mobile, desktop, and web video editor (240p to 4K).",
+    "background_color": "#0A1112",
+    "theme_color": "#14B8A6",
+    "description": "Cross-platform mobile, desktop, and web video editor (144p to 4K).",
     "orientation": "any",
     "prefer_related_applications": false
 }

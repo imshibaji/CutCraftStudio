@@ -28,8 +28,8 @@ class UpdateInfo {
 class AutoUpdateService {
   const AutoUpdateService._();
 
-  /// Checks GitHub Releases API for a newer semantic version.
-  /// Returns null on network failure, private repo, or if no release exists yet.
+  /// Checks GitHub Releases API (imshibaji/VideoEditsPro) for a newer version.
+  /// Returns null on network failure, rate limit, or if no release exists yet.
   static Future<UpdateInfo?> checkForUpdate({
     String currentVersion = AppMeta.version,
   }) async {
@@ -40,17 +40,22 @@ class AutoUpdateService {
     );
   }
 
-  /// Downloads the matching platform release asset silently and triggers installation.
-  /// - Desktop (macOS/Windows/Linux): downloads to temp dir and launches installer/app.
-  /// - Android: downloads APK and opens system package installer.
-  /// - iOS / Web: returns false with guidance to open the release page / refresh browser.
+  /// Downloads the matching platform release asset, installs it, and restarts.
+  /// - Desktop (Windows/macOS/Linux): downloads, extracts/replaces in place via
+  ///   detached updater script, and relaunches automatically.
+  /// - Android: downloads APK into app cache and invokes native FileProvider
+  ///   installer via MethodChannel (auto-opens unknown-app setting once if needed).
+  /// - Web: clears stale Service Worker caches and reloads the latest version.
+  /// - iOS: opens guidance for release page (iOS forbids silent self-install).
   static Future<String?> downloadAndInstall(
     UpdateInfo info, {
     void Function(double progress)? onProgress,
+    void Function(String status)? onStatus,
   }) async {
     return platform_updater.downloadAndInstallPlatform(
       info,
       onProgress: onProgress,
+      onStatus: onStatus,
     );
   }
 

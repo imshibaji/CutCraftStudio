@@ -1,18 +1,20 @@
 class AppMeta {
-  static const String appName = 'CutCraft';
-  static const String version = '1.2.73';
-  static const String buildNumber = '79';
+  static const String appName = 'VideoEditsPro';
+  static const String version = '1.3.1';
+  static const String buildNumber = '113';
   static const String fullVersion = '$version+$buildNumber';
   static const String methodChannelName = 'com.cutcraft.video_editor/engine';
   static const String exportProgressChannelName =
       'com.cutcraft.video_editor/export_progress';
 
-  // GitHub Releases Auto-Update Configuration
-  // Replace with your GitHub username & repository name before publishing a release tag (e.g. v1.2.73).
+  // GitHub Releases Auto-Update Configuration (Mobile, Desktop & Web)
   static const String githubRepoOwner = 'imshibaji';
-  static const String githubRepoName = 'CutCraftStudio';
+  static const String githubRepoName = 'VideoEditsPro';
+  static const String githubRepoUrl =
+      'https://github.com/$githubRepoOwner/$githubRepoName';
   static const String githubLatestReleaseApi =
       'https://api.github.com/repos/$githubRepoOwner/$githubRepoName/releases/latest';
   static const String githubReleasesPageUrl =
       'https://github.com/$githubRepoOwner/$githubRepoName/releases/latest';
+  static const int autoUpdateCheckIntervalMinutes = 15;
 }

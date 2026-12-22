@@ -14,10 +14,17 @@ class ProjectStorageService {
 
     try {
       final list = jsonDecode(raw) as List<dynamic>;
-      return list
-          .map((e) => VideoProject.fromJson(e as Map<String, dynamic>))
-          .toList()
-        ..sort((a, b) => b.updatedAtIso.compareTo(a.updatedAtIso));
+      final parsed = <VideoProject>[];
+      for (final item in list) {
+        if (item is! Map<String, dynamic>) continue;
+        try {
+          parsed.add(VideoProject.fromJson(item));
+        } catch (_) {
+          // Skip only a single malformed entry so other saved projects remain intact
+        }
+      }
+      parsed.sort((a, b) => b.updatedAtIso.compareTo(a.updatedAtIso));
+      return parsed;
     } catch (_) {
       return [];
     }

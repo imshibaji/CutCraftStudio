@@ -12,6 +12,7 @@ import 'package:video_player/video_player.dart';
 import '../controllers/editor_controller.dart';
 import '../models/timeline_models.dart';
 import '../services/video_player_factory.dart';
+import '../services/web_audio_dsp_service.dart';
 import '../services/voice_changer_service.dart';
 import '../theme/editor_theme.dart';
 import '../widgets/background_export_bar.dart';
@@ -42,6 +43,8 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
   VideoPlayerController? _videoController;
   String? _loadedPath;
   bool _isVideoReady = false;
+  bool _hasMissingMedia = false;
+  String? _missingMediaPath;
   int _playingClipIndex = 0;
   int? _selectedTargetTrack;
   bool _isSkippingGap = false;
@@ -57,6 +60,25 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
   final Map<String, VideoPlayerController> _overlayVideoControllers = {};
   final Set<String> _initializingOverlays = {};
 
+
+  Future<void> _saveProjectWithToast(EditorController editor) async {
+    await editor.saveCurrentProjectNow(refreshList: true, notify: true);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Project saved (all tracks & layers)!'),
+        duration: Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _exitWithSave(EditorController editor) async {
+    if (_isExiting) return;
+    _isExiting = true;
+    await editor.saveCurrentProjectNow(refreshList: true, notify: false);
+    if (!mounted) return;
+    Navigator.of(context).pop();
+  }
 
   void _updateState(VoidCallback fn) {
     if (mounted) setState(fn);
@@ -146,10 +168,19 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
       );
     }
 
+    final vc = _videoController;
     final aspectRatio = project.aspectRatio.value ??
-        (_isVideoReady ? _videoController!.value.aspectRatio : 9 / 16);
+        ((_isVideoReady && vc != null && vc.value.isInitialized)
+            ? vc.value.aspectRatio
+            : 9 / 16);
 
-    return CallbackShortcuts(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        _exitWithSave(editor);
+      },
+      child: CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
         const SingleActivator(LogicalKeyboardKey.delete): () =>
             _handleDeleteSelected(editor),
@@ -157,6 +188,10 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
             _handleDeleteSelected(editor),
         const SingleActivator(LogicalKeyboardKey.space): () =>
             _togglePlayPause(editor),
+        const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>
+            _saveProjectWithToast(editor),
+        const SingleActivator(LogicalKeyboardKey.keyS, meta: true): () =>
+            _saveProjectWithToast(editor),
         const SingleActivator(LogicalKeyboardKey.keyS): () =>
             _handleSplit(editor),
         const SingleActivator(LogicalKeyboardKey.keyB, control: true): () =>
@@ -183,6 +218,11 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
         ),
         actions: [
+          IconButton(
+            tooltip: 'Save Project (Ctrl+S)',
+            onPressed: () => _saveProjectWithToast(editor),
+            icon: const Icon(Icons.save_rounded),
+          ),
           IconButton(
             tooltip: 'Undo',
             onPressed: editor.canUndo ? editor.undo : null,
@@ -235,6 +275,62 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
             ),
             onSplitAtPlayhead: () => _handleSplit(editor),
             onDeleteSelected: () => _handleDeleteSelected(editor),
+            onMoveClipEarlier: () => editor.moveMainClipEarlier(editor.selectedClipIndex),
+            onMoveClipLater: () => editor.moveMainClipLater(editor.selectedClipIndex),
+            onDemoteClipToTrack: (targetTrackIdx) {
+              if (project.clips.length <= 1) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('T1-এ অন্তত ১টি ক্লিপ থাকতে হবে — আগে Cut/Split করুন বা অন্য ক্লিপ অ্যাড করুন'),
+                    duration: Duration(milliseconds: 1800),
+                  ),
+                );
+                return;
+              }
+              if (editor.isTrackLocked(1)) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('T1 ট্র্যাকটি লক করা আছে — আগে আনলক করুন'),
+                    duration: Duration(milliseconds: 1500),
+                  ),
+                );
+                return;
+              }
+              final actualIdx = editor.demoteMainClipToTrack(
+                editor.selectedClipIndex,
+                preferredTrackIndex: targetTrackIdx,
+              );
+              if (actualIdx != null && mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      actualIdx == targetTrackIdx
+                          ? 'ক্লিপটি T1 থেকে T${actualIdx + 2}-এ শিফট করা হয়েছে'
+                          : 'T${targetTrackIdx + 2} ব্যস্ত থাকায় ক্লিপটি T${actualIdx + 2}-এ রাখা হয়েছে',
+                    ),
+                    duration: const Duration(milliseconds: 1700),
+                  ),
+                );
+              }
+            },
+            onFlipMainWithOverlayTrack: (overlayTrackIdx) {
+              final ok = editor.swapMainTrackWithOverlayTrack(
+                editor.selectedClipIndex,
+                overlayTrackIdx,
+              );
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      ok
+                          ? 'T1 এবং T${overlayTrackIdx + 2}-এর ক্লিপ অদলবদল (Flip) করা হয়েছে'
+                          : 'T${overlayTrackIdx + 2} ট্র্যাকে সুইচ করার মতো কোনো ক্লিপ নেই বা ট্র্যাকটি লক করা আছে',
+                    ),
+                    duration: const Duration(milliseconds: 1700),
+                  ),
+                );
+              }
+            },
             onDropTransition: (clipIndex, type) =>
                 editor.applyTransitionToClip(clipIndex, type),
             textOverlays: project.overlays,
@@ -246,15 +342,60 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
             onTextOverlayTap: (ov) => _showEditTextOverlaySheet(editor, ov),
             onTextOverlayShift: editor.shiftTextOverlay,
             onTextOverlayTrim: editor.trimTextOverlay,
+            onTextOverlayMoveTrack: (id, delta) {
+              final ok = editor.moveTextOverlayByDelta(id, delta);
+              if (!ok && mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('ওই টেক্সট ট্র্যাকে ফাঁকা জায়গা নেই (Occupied)'),
+                    duration: Duration(milliseconds: 1400),
+                  ),
+                );
+              }
+            },
+            onTextOverlayMoveTo: (id, targetTrack, targetStartMs) {
+              final ok = editor.moveTextOverlayToTrackAndTime(id, targetTrack, targetStartMs);
+              if (!ok && mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('একই জায়গায় রয়েছে — অন্য ট্র্যাকে ড্র্যাগ করুন'),
+                    duration: Duration(milliseconds: 1500),
+                  ),
+                );
+              }
+            },
             onOverlayTrackTap: (tr) => _showEditOverlayTrackSheet(editor, tr),
             onOverlayTrackShift: editor.shiftOverlayTrack,
             onOverlayTrackTrim: editor.trimOverlayTrack,
+            onOverlayTrackMoveTrack: (id, delta) {
+              final ok = editor.moveOverlayTrackByDelta(id, delta);
+              if (!ok && mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('ওই ট্র্যাকে ফাঁকা জায়গা নেই বা ট্র্যাকটি লক করা (Occupied/Locked)'),
+                    duration: Duration(milliseconds: 1400),
+                  ),
+                );
+              }
+            },
+            onOverlayTrackMoveTo: (id, targetTrack, targetStartMs) {
+              final ok = editor.moveOverlayTrackToTrackAndTime(id, targetTrack, targetStartMs);
+              if (!ok && mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('ট্র্যাকটি লক করা থাকায় সরানো যায়নি'),
+                    duration: Duration(milliseconds: 1500),
+                  ),
+                );
+              }
+            },
             onResizeVideoTrack: editor.resizeVideoTrackHeight,
             onResizeAudioTrack: editor.resizeAudioTrackHeight,
             onResizeOverlayTrack: editor.resizeOverlayTrackHeight,
             onResizeTextTrack: editor.resizeTextTrackHeight,
             onMatchBgmVolume: () => editor.matchBackgroundAudioVolume(),
             overlayThumbnails: editor.overlayThumbnails,
+            sourceThumbnails: editor.sourceThumbnails,
             overlayWaveforms: editor.overlayWaveforms,
             lockedTracks: {
               for (int i = 1; i <= 7; i++)
@@ -266,7 +407,12 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
             },
             onToggleTrackLock: editor.toggleTrackLock,
             onToggleTrackVisibility: editor.toggleTrackVisibility,
-            onOpenTrackFx: () => _showAudioFxSheet(editor),
+            isMainAudioMuted: editor.isMainAudioMuted,
+            onToggleMainAudioMute: editor.toggleMainAudioMute,
+            mutedAudioTracks: editor.mutedAudioTrackIndices,
+            onToggleAudioTrackMute: editor.toggleAudioOverlayTrackMute,
+            onOpenTrackFx: () => _showFilterSheet(editor),
+            onOpenAudioTrackFx: () => _showAudioFxSheet(editor),
             onSwapTrackLayers: editor.swapTrackLayers,
             markersMs: project.markersMs,
             onAddMarker: editor.addMarkerAtPlayhead,
@@ -389,6 +535,7 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
       ),
         ),
       ),
+    ),
     );
   }
 }

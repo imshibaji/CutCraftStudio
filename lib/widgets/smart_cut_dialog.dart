@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 
 import '../controllers/editor_controller.dart';
+import '../services/web_speech_service.dart';
 import '../services/whisper_service.dart';
 import '../theme/editor_theme.dart';
 import 'cut_review_panel.dart';
@@ -45,6 +47,8 @@ class _SmartCutDialogState extends State<SmartCutDialog> {
   bool _isTranscribing = false;
   double _downloadProgress = 0.0;
   String? _whisperStatus;
+  String _speechLang = 'bn-IN';
+  String _liveInterim = '';
   List<WhisperWordToken> _whisperTokens = const [];
   final TextEditingController _keywordsCtrl =
       TextEditingController(text: 'um, uh, ah, মানে, আসলে, হুম');
@@ -71,6 +75,7 @@ class _SmartCutDialogState extends State<SmartCutDialog> {
 
   @override
   void dispose() {
+    WebSpeechService.stop();
     _keywordsCtrl.dispose();
     _transcriptCtrl.dispose();
     super.dispose();
@@ -146,9 +151,49 @@ class _SmartCutDialogState extends State<SmartCutDialog> {
   }
 
   Future<void> _runWhisperScan() async {
-    if (_isTranscribing) return;
+    if (_isTranscribing) {
+      WebSpeechService.stop();
+      return;
+    }
     final clips = widget.editor.currentProject?.clips ?? const [];
     if (clips.isEmpty) return;
+
+    // On Web (Chrome/Edge), use real-time Web Speech API to convert the full audio
+    // track into timestamped SRT text and automatically detect matching cut words!
+    if (WebSpeechService.isSupported) {
+      setState(() {
+        _isTranscribing = true;
+        _liveInterim = '';
+        _whisperStatus = 'Listening & transcribing ($_speechLang)... Play audio or speak, then tap Stop.';
+      });
+      final started = WebSpeechService.start(
+        lang: _speechLang,
+        onUpdate: (srtSoFar, interim) {
+          if (!mounted) return;
+          setState(() {
+            _transcriptCtrl.text = srtSoFar;
+            _liveInterim = interim;
+          });
+          _runWordMatch();
+        },
+        onDone: (finalSrt, status) {
+          if (!mounted) return;
+          setState(() {
+            _isTranscribing = false;
+            _liveInterim = '';
+            if (finalSrt.isNotEmpty) {
+              _transcriptCtrl.text = finalSrt;
+            }
+            _whisperStatus = status;
+          });
+          _runWordMatch();
+        },
+      );
+      if (!started && mounted) {
+        setState(() => _isTranscribing = false);
+      }
+      return;
+    }
 
     setState(() {
       _isTranscribing = true;
@@ -378,19 +423,55 @@ class _SmartCutDialogState extends State<SmartCutDialog> {
                     ),
                   )
                 else
+                  if (WebSpeechService.isSupported)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 5),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        decoration: BoxDecoration(
+                          color: EditorTheme.surfaceElevated,
+                          borderRadius: BorderRadius.circular(7),
+                          border: Border.all(color: EditorTheme.border),
+                        ),
+                        child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String>(
+                            value: _speechLang,
+                            isDense: true,
+                            dropdownColor: EditorTheme.surfaceElevated,
+                            style: const TextStyle(fontSize: 10, color: EditorTheme.textPrimary),
+                            items: const [
+                              DropdownMenuItem(value: 'bn-IN', child: Text('বাংলা')),
+                              DropdownMenuItem(value: 'en-US', child: Text('EN-US')),
+                              DropdownMenuItem(value: 'en-IN', child: Text('EN-IN')),
+                              DropdownMenuItem(value: 'hi-IN', child: Text('हिन्दी')),
+                            ],
+                            onChanged: _isTranscribing
+                                ? null
+                                : (v) {
+                                    if (v != null) setState(() => _speechLang = v);
+                                  },
+                          ),
+                        ),
+                      ),
+                    ),
                   ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF7C3AED),
+                      backgroundColor: _isTranscribing
+                          ? Colors.redAccent
+                          : const Color(0xFF7C3AED),
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(
                           horizontal: 8, vertical: 6),
                       minimumSize: Size.zero,
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
-                    onPressed: _isTranscribing ? null : _runWhisperScan,
-                    icon: const Icon(Icons.mic_rounded, size: 14),
+                    onPressed: _runWhisperScan,
+                    icon: Icon(
+                      _isTranscribing ? Icons.stop_rounded : Icons.mic_rounded,
+                      size: 14,
+                    ),
                     label: Text(
-                      _isTranscribing ? 'Scanning...' : 'Scan Audio',
+                      _isTranscribing ? 'Stop & Save' : 'Scan Audio',
                       style: const TextStyle(fontSize: 10.5),
                     ),
                   ),
@@ -449,21 +530,73 @@ class _SmartCutDialogState extends State<SmartCutDialog> {
               }).toList(),
             ),
             const SizedBox(height: 4),
+            if (_liveInterim.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 3),
+                child: Text(
+                  'Live: $_liveInterim',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontStyle: FontStyle.italic,
+                    color: Color(0xFF38BDF8),
+                  ),
+                ),
+              ),
             TextField(
               controller: _transcriptCtrl,
-              maxLines: 2,
+              maxLines: 5,
               style: const TextStyle(fontSize: 10.5),
               decoration: InputDecoration(
                 isDense: true,
                 contentPadding:
                     const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                hintText: 'Optional: paste Whisper JSON / SRT / VTT timestamps',
+                hintText: 'Full audio transcript (auto-filled by Scan Audio, or paste JSON / SRT / VTT)',
                 hintStyle: const TextStyle(fontSize: 10),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(8),
                 ),
               ),
               onChanged: (_) => _runWordMatch(),
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                  ),
+                  onPressed: _transcriptCtrl.text.trim().isEmpty
+                      ? null
+                      : () {
+                          Clipboard.setData(ClipboardData(text: _transcriptCtrl.text));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('সম্পূর্ণ ট্রান্সক্রিপ্ট কপি করা হয়েছে'),
+                              duration: Duration(milliseconds: 1400),
+                            ),
+                          );
+                        },
+                  icon: const Icon(Icons.copy_rounded, size: 12),
+                  label: const Text('Copy Text', style: TextStyle(fontSize: 10)),
+                ),
+                TextButton.icon(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                  ),
+                  onPressed: _transcriptCtrl.text.trim().isEmpty
+                      ? null
+                      : () {
+                          _transcriptCtrl.clear();
+                          _runWordMatch();
+                        },
+                  icon: const Icon(Icons.clear_rounded, size: 12),
+                  label: const Text('Clear', style: TextStyle(fontSize: 10)),
+                ),
+              ],
             ),
           ],
         ],

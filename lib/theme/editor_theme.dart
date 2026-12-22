@@ -1,17 +1,17 @@
 import 'package:flutter/material.dart';
 
 class EditorTheme {
-  static const Color bgDark = Color(0xFF0E0F12);
-  static const Color surface = Color(0xFF17191F);
-  static const Color surfaceElevated = Color(0xFF21242D);
-  static const Color border = Color(0xFF2D313D);
-  static const Color accent = Color(0xFFFF4D6D);
-  static const Color accentSoft = Color(0xFF3A1D26);
-  static const Color secondary = Color(0xFF38BDF8);
-  static const Color success = Color(0xFF22C55E);
+  static const Color bgDark = Color(0xFF0A1112);
+  static const Color surface = Color(0xFF101A1C);
+  static const Color surfaceElevated = Color(0xFF172528);
+  static const Color border = Color(0xFF23373B);
+  static const Color accent = Color(0xFF14B8A6);
+  static const Color accentSoft = Color(0xFF103330);
+  static const Color secondary = Color(0xFF2DD4BF);
+  static const Color success = Color(0xFF10B981);
   static const Color warning = Color(0xFFF59E0B);
-  static const Color textPrimary = Color(0xFFF8FAFC);
-  static const Color textSecondary = Color(0xFF94A3B8);
+  static const Color textPrimary = Color(0xFFF0FDFA);
+  static const Color textSecondary = Color(0xFF94B3B0);
 
   static ThemeData get darkTheme {
     return ThemeData(

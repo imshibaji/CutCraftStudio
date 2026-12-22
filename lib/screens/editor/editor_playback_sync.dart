@@ -248,30 +248,31 @@ extension _EditorPlaybackSyncExt on _EditorScreenState {
     return (clip.volume * mult).clamp(0.0, 1.0);
   }
 
+  // Speed MUST remain strictly governed by the user's Speed slider (clip.speed).
+  // Pitch shifting and voice presets are now applied via speed-independent Web Audio DSP.
   double _resolveEffectiveSpeed({
     required double baseSpeed,
     required AudioEffectType effect,
     required double pitchSemitones,
   }) {
-    if ((baseSpeed - 1.0).abs() >= 0.05) {
-      return baseSpeed.clamp(0.25, 4.0);
+    return baseSpeed.clamp(0.25, 4.0);
+  }
+
+  double _resolveEffectivePitchSemitones(VideoClip clip) {
+    if (clip.audioDsp.pitchSemitones.abs() > 0.1) {
+      return clip.audioDsp.pitchSemitones.clamp(-12.0, 12.0);
     }
-    // Prioritize explicit Pitch Shift slider (-12st .. +12st) when moved from 0
-    if (pitchSemitones.abs() > 0.15) {
-      final ratio = math.pow(2.0, pitchSemitones / 12.0).toDouble();
-      return ratio.clamp(0.5, 2.0);
-    }
-    return switch (effect) {
-      AudioEffectType.male => 0.82,
-      AudioEffectType.monster => 0.68,
-      AudioEffectType.cave => 0.92,
-      AudioEffectType.robot => 0.94,
-      AudioEffectType.alien => 1.14,
-      AudioEffectType.female => 1.18,
-      AudioEffectType.baby => 1.32,
-      AudioEffectType.chipmunk => 1.35,
-      AudioEffectType.helium => 1.50,
-      _ => baseSpeed.clamp(0.25, 4.0),
+    return switch (clip.audioEffect) {
+      AudioEffectType.male => -4.0,
+      AudioEffectType.monster => -8.5,
+      AudioEffectType.cave => -1.0,
+      AudioEffectType.robot => -1.0,
+      AudioEffectType.alien => 3.0,
+      AudioEffectType.female => 4.5,
+      AudioEffectType.baby => 6.5,
+      AudioEffectType.chipmunk => 7.5,
+      AudioEffectType.helium => 10.5,
+      _ => 0.0,
     };
   }
 
@@ -293,6 +294,11 @@ extension _EditorPlaybackSyncExt on _EditorScreenState {
     if ((vc.value.playbackSpeed - targetSpeed).abs() > 0.01) {
       vc.setPlaybackSpeed(targetSpeed);
     }
+    // Apply TRUE speed-independent Audio DSP (pitch shift, 5-band EQ, echo, reverb, ring-mod, compressor)
+    WebAudioDspService.apply(
+      dsp: clip.audioDsp,
+      effectivePitchSemitones: _resolveEffectivePitchSemitones(clip),
+    );
     double targetVol;
     if (clip.isAudioDetached && project != null) {
       final atMs = playheadMs ?? 0;
@@ -318,17 +324,44 @@ extension _EditorPlaybackSyncExt on _EditorScreenState {
   }
 
 
+
+  Future<void> _relinkMissingVideo(EditorController editor) async {
+    final oldPath = _missingMediaPath ??
+        (editor.currentProject?.clips.isNotEmpty == true
+            ? editor.currentProject!.clips.first.sourcePath
+            : '');
+    final picked = await MediaPickerService.pickVideoFile();
+    if (picked == null || picked.path.isEmpty) return;
+
+    await editor.relinkMediaPath(oldPath, picked.path);
+    await _initVideoPlayer(picked.path);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Media relinked & project reactivated!'),
+        duration: Duration(seconds: 2),
+      ),
+    );
+  }
+
   Future<void> _initVideoPlayer(String path) async {
     _loadedPath = path;
     final old = _videoController;
     _videoController = null;
+    _isVideoReady = false;
     if (old != null) {
       await old.dispose();
     }
 
     final controller = createPlatformVideoController(path);
     if (controller == null) {
-      if (mounted) _updateState(() => _isVideoReady = false);
+      if (mounted) {
+        _updateState(() {
+          _isVideoReady = false;
+          _hasMissingMedia = true;
+          _missingMediaPath = path;
+        });
+      }
       return;
     }
 
@@ -337,6 +370,7 @@ extension _EditorPlaybackSyncExt on _EditorScreenState {
       if (mounted) {
         context.read<EditorController>().syncActualVideoDuration(
           controller.value.duration.inMilliseconds,
+          sourcePath: path,
         );
       }
       controller.addListener(() {
@@ -366,8 +400,22 @@ extension _EditorPlaybackSyncExt on _EditorScreenState {
 
           _playingClipIndex = next.nextClipIndex;
           final nextClip = project.clips[next.nextClipIndex];
-          _syncControllerToClip(controller, nextClip, project: project, playheadMs: next.nextTimelineMs);
           editor.setPlayhead(next.nextTimelineMs);
+
+          // If the next T1 clip comes from a DIFFERENT video file, switch the player source!
+          if (nextClip.sourcePath != _loadedPath && nextClip.sourcePath.isNotEmpty) {
+            _isSkippingGap = true;
+            controller.pause();
+            _switchToClipSource(
+              editor,
+              nextClip,
+              next.nextSourceMs,
+              resumePlay: true,
+            );
+            return;
+          }
+
+          _syncControllerToClip(controller, nextClip, project: project, playheadMs: next.nextTimelineMs);
 
           // Only seek the underlying player if there is a REAL deleted gap (>80ms)
           final gapMs = (next.nextSourceMs - rawSourceMs).abs();
@@ -407,10 +455,18 @@ extension _EditorPlaybackSyncExt on _EditorScreenState {
       _updateState(() {
         _videoController = controller;
         _isVideoReady = true;
+        _hasMissingMedia = false;
+        _missingMediaPath = null;
       });
     } catch (_) {
       await controller.dispose();
-      if (mounted) _updateState(() => _isVideoReady = false);
+      if (mounted) {
+        _updateState(() {
+          _isVideoReady = false;
+          _hasMissingMedia = true;
+          _missingMediaPath = path;
+        });
+      }
     }
   }
 
@@ -433,6 +489,15 @@ extension _EditorPlaybackSyncExt on _EditorScreenState {
       final mapped = editor.mapTimelineToSource(targetTimelineMs);
       if (mapped != null) {
         _playingClipIndex = mapped.index;
+        if (mapped.clip.sourcePath != _loadedPath && mapped.clip.sourcePath.isNotEmpty) {
+          await _switchToClipSource(
+            editor,
+            mapped.clip,
+            mapped.sourceMs,
+            resumePlay: true,
+          );
+          return;
+        }
         _syncControllerToClip(vc, mapped.clip, project: project, playheadMs: targetTimelineMs);
         final currentSource = vc.value.position.inMilliseconds;
         if ((currentSource - mapped.sourceMs).abs() > 80) {
@@ -443,13 +508,35 @@ extension _EditorPlaybackSyncExt on _EditorScreenState {
       }
       await vc.play();
       editor.setPlaying(true);
-      _autoSaveTimer?.cancel();
-    _editorRef?.saveCurrentProjectNow(refreshList: true);
-    WidgetsBinding.instance.removeObserver(this);
-    _scrubResetTimer?.cancel();
-    _scrubResetTimer = Timer(const Duration(milliseconds: 90), () {
-      if (mounted) _syncOverlayPlayback(editor, forceSeek: true);
-    });
+      _scrubResetTimer?.cancel();
+      _scrubResetTimer = Timer(const Duration(milliseconds: 90), () {
+        if (mounted) _syncOverlayPlayback(editor, forceSeek: true);
+      });
+    }
+  }
+
+  Future<void> _switchToClipSource(
+    EditorController editor,
+    VideoClip targetClip,
+    int sourceMs, {
+    bool resumePlay = false,
+  }) async {
+    await _initVideoPlayer(targetClip.sourcePath);
+    final vc = _videoController;
+    final project = editor.currentProject;
+    if (!mounted || vc == null || !_isVideoReady || project == null) {
+      _isSkippingGap = false;
+      return;
+    }
+    _syncControllerToClip(vc, targetClip, project: project, playheadMs: editor.playheadMs);
+    try {
+      await vc.seekTo(Duration(milliseconds: sourceMs.clamp(0, targetClip.sourceDurationMs)));
+    } catch (_) {}
+    _isSkippingGap = false;
+    if (resumePlay) {
+      await vc.play();
+      editor.setPlaying(true);
+      _syncOverlayPlayback(editor, forceSeek: true);
     }
   }
 
@@ -478,6 +565,15 @@ extension _EditorPlaybackSyncExt on _EditorScreenState {
     final vc = _videoController;
     if (mapped != null) {
       _playingClipIndex = mapped.index;
+      if (mapped.clip.sourcePath != _loadedPath && mapped.clip.sourcePath.isNotEmpty) {
+        _switchToClipSource(
+          editor,
+          mapped.clip,
+          mapped.sourceMs,
+          resumePlay: editor.isPlaying,
+        );
+        return;
+      }
       if (vc != null && _isVideoReady) {
         _syncControllerToClip(vc, mapped.clip, project: project, playheadMs: clamped);
         _pendingScrubSourceMs = mapped.sourceMs;

@@ -12,6 +12,8 @@ pluginManagement {
 
     repositories {
         google()
+        // Google's official Maven Central mirror avoids HTTP 429 rate-limits on CI runners
+        maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
         mavenCentral()
         gradlePluginPortal()
     }

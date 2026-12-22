@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -26,11 +28,20 @@ class _HomeScreenState extends State<HomeScreen> {
   String? _openingProjectId;
   UpdateInfo? _availableUpdate;
   bool _checkingUpdate = false;
+  Timer? _updateTimer;
+  String? _promptedVersion;
 
   @override
   void initState() {
     super.initState();
-    _checkUpdateSilently();
+    _checkUpdateSilently(autoPrompt: true);
+    _startAutoUpdateMonitor();
+  }
+
+  @override
+  void dispose() {
+    _updateTimer?.cancel();
+    super.dispose();
   }
 
 
@@ -117,7 +128,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 padding: const EdgeInsets.all(20),
                 decoration: BoxDecoration(
                   gradient: const LinearGradient(
-                    colors: [Color(0xFF2B1420), Color(0xFF17191F)],
+                    colors: [Color(0xFF0E3A36), Color(0xFF101A1C)],
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
                   ),

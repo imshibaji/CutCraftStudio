@@ -9,6 +9,7 @@ import '../models/export_preset.dart';
 import '../models/timeline_models.dart';
 import '../services/project_storage_service.dart';
 import '../services/video_engine_channel.dart';
+import '../services/web_audio_dsp_service.dart';
 
 enum ExportState { idle, exporting, completed, cancelled, error }
 
@@ -66,6 +67,7 @@ class EditorController extends ChangeNotifier {
   double _overlayTrackHeight = 36.0;
   double _textTrackHeight = 28.0;
   List<Uint8List> _thumbnails = [];
+  final Map<String, List<Uint8List>> _sourceThumbnails = {};
   List<double> _audioWaveform = [];
   final Map<String, List<Uint8List>> _overlayThumbnails = {};
   final Map<String, Uint8List> _mediaImageBytes = {};
@@ -89,6 +91,8 @@ class EditorController extends ChangeNotifier {
   final Set<int> _hiddenTrackIndices = {};
 
   String? _selectedOverlayId;
+  // Overlay IDs whose exact cut/trimmed duration must NEVER be overwritten by VideoPlayer full-source duration.
+  final Set<String> _preserveOverlayDurationIds = <String>{};
   String? get selectedOverlayId => _selectedOverlayId;
 
   OverlayTrackItem? get selectedOverlayItem {
@@ -132,6 +136,59 @@ class EditorController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// True when all main T1 clips are muted (T3 main audio track speaker off).
+  bool get isMainAudioMuted {
+    final p = _currentProject;
+    if (p == null || p.clips.isEmpty) return false;
+    return p.clips.every((c) => c.isMuted);
+  }
+
+  /// Instantly mutes or unmutes the entire main audio track (T3).
+  void toggleMainAudioMute() {
+    final p = _currentProject;
+    if (p == null || p.clips.isEmpty || isTrackLocked(99)) return;
+    final nextMuted = !isMainAudioMuted;
+    final nextClips = p.clips.map((c) => c.copyWith(isMuted: nextMuted)).toList();
+    _commitProject(p.copyWith(clips: nextClips));
+  }
+
+  /// Set of overlay audio track indices (0=A1, 1=A2, ...) where all items are muted.
+  Set<int> get mutedAudioTrackIndices {
+    final p = _currentProject;
+    if (p == null) return const {};
+    final indices = p.overlayTracks
+        .where((t) => t.type == OverlayTrackType.audio)
+        .map((t) => t.trackIndex)
+        .toSet();
+    final muted = <int>{};
+    for (final idx in indices) {
+      final items = p.overlayTracks
+          .where((t) => t.type == OverlayTrackType.audio && t.trackIndex == idx);
+      if (items.isNotEmpty && items.every((t) => t.isMuted)) {
+        muted.add(idx);
+      }
+    }
+    return muted;
+  }
+
+  /// Instantly mutes or unmutes an audio overlay track (A1=0, A2=1, ...).
+  void toggleAudioOverlayTrackMute(int audioTrackIndex) {
+    final p = _currentProject;
+    if (p == null || isTrackLocked(100 + audioTrackIndex)) return;
+    final items = p.overlayTracks
+        .where((t) => t.type == OverlayTrackType.audio && t.trackIndex == audioTrackIndex)
+        .toList();
+    if (items.isEmpty) return;
+    final nextMuted = !items.every((t) => t.isMuted);
+    final nextOverlays = p.overlayTracks.map((t) {
+      if (t.type == OverlayTrackType.audio && t.trackIndex == audioTrackIndex) {
+        return t.copyWith(isMuted: nextMuted);
+      }
+      return t;
+    }).toList();
+    _commitProject(p.copyWith(overlayTracks: nextOverlays));
+  }
+
   final List<VideoProject> _undoStack = [];
   final List<VideoProject> _redoStack = [];
 
@@ -162,6 +219,7 @@ class EditorController extends ChangeNotifier {
   double get overlayTrackHeight => _overlayTrackHeight;
   double get textTrackHeight => _textTrackHeight;
   List<Uint8List> get thumbnails => _thumbnails;
+  Map<String, List<Uint8List>> get sourceThumbnails => _sourceThumbnails;
   List<double> get audioWaveform => _audioWaveform;
   Map<String, List<Uint8List>> get overlayThumbnails => _overlayThumbnails;
   Map<String, List<double>> get overlayWaveforms => _overlayWaveforms;
@@ -310,10 +368,20 @@ class EditorController extends ChangeNotifier {
       }
       if (type == OverlayTrackType.video) {
         final thumbs = await _engine.generateThumbnails(path: path, count: 8);
-        _overlayThumbnails[overlayId] = thumbs;
+        if (thumbs.isNotEmpty) {
+          _overlayThumbnails[overlayId] = thumbs;
+        }
       }
       final wave = await _engine.extractAudioWaveform(path: path, sampleCount: 64);
-      _overlayWaveforms[overlayId] = wave;
+      if (wave.isNotEmpty) {
+        _overlayWaveforms[overlayId] = wave;
+      } else if (type == OverlayTrackType.audio || type == OverlayTrackType.video) {
+        _overlayWaveforms[overlayId] = List<double>.generate(
+          64,
+          (i) => (0.24 + 0.58 * (((i * 19 + overlayId.hashCode.abs()) % 100) / 100.0))
+              .clamp(0.12, 0.95),
+        );
+      }
       notifyListeners();
     } catch (_) {}
   }
@@ -324,6 +392,9 @@ class EditorController extends ChangeNotifier {
       _engine.extractAudioWaveform(path: path, sampleCount: 120),
     ]);
     _thumbnails = results[0] as List<Uint8List>;
+    if (_thumbnails.isNotEmpty && path.isNotEmpty) {
+      _sourceThumbnails[path] = _thumbnails;
+    }
     _audioWaveform = results[1] as List<double>;
   }
 
@@ -359,40 +430,54 @@ class EditorController extends ChangeNotifier {
     return project;
   }
 
+  void _reloadAllOverlayPreviews(VideoProject project) {
+    for (final item in project.overlayTracks) {
+      unawaited(
+        _loadOverlayMediaPreviews(item.id, item.sourcePath, item.type),
+      );
+    }
+  }
+
   Future<void> openProject(VideoProject project) async {
-    _openProjectInternal(project);
+    final normalized = _normalizeNonOverlappingTracks(project);
+    _openProjectInternal(normalized);
+    if (!identical(normalized, project)) {
+      unawaited(_storage.saveProject(normalized));
+    }
     notifyListeners();
     if (project.clips.isNotEmpty) {
       await _loadTimelineMediaPreviews(project.clips.first.sourcePath);
       notifyListeners();
     }
+    // Always reload video frames, audio waveforms, and image previews for T2+ tracks
+    _reloadAllOverlayPreviews(project);
   }
 
   /// Syncs the REAL video duration reported by VideoPlayerController once
   /// initialized (eliminates any hardcoded 15s fallback on Web & Desktop).
-  void syncActualVideoDuration(int actualDurationMs) {
+  void syncActualVideoDuration(int actualDurationMs, {String? sourcePath}) {
     final p = _currentProject;
     if (p == null || actualDurationMs <= 500) return;
 
-    final idx = _selectedClipIndex.clamp(0, p.clips.length - 1);
-    final clip = p.clips[idx];
-    if (clip.sourceDurationMs == actualDurationMs) return;
-
-    // Only auto-expand trimEndMs when the clip was still full-length or shorter than placeholder
-    final wasFullLength =
-        clip.trimStartMs == 0 && (clip.trimEndMs == clip.sourceDurationMs);
-    final nextTrimEnd = wasFullLength
-        ? actualDurationMs
-        : clip.trimEndMs.clamp(500, actualDurationMs);
-
-    final updatedClip = clip.copyWith(
-      sourceDurationMs: actualDurationMs,
-      trimStartMs: clip.trimStartMs.clamp(0, nextTrimEnd - 500),
-      trimEndMs: nextTrimEnd,
-    );
-
-    final nextClips = List<VideoClip>.from(p.clips);
-    nextClips[idx] = updatedClip;
+    bool anyChanged = false;
+    final nextClips = p.clips.map((clip) {
+      // ONLY update clips that actually belong to [sourcePath] — never overwrite
+      // another video's duration when switching clips during playback!
+      if (sourcePath != null && clip.sourcePath != sourcePath) return clip;
+      if (clip.sourceDurationMs == actualDurationMs) return clip;
+      final wasFullLength =
+          clip.trimStartMs == 0 && (clip.trimEndMs == clip.sourceDurationMs);
+      final nextTrimEnd = wasFullLength
+          ? actualDurationMs
+          : clip.trimEndMs.clamp(500, actualDurationMs);
+      anyChanged = true;
+      return clip.copyWith(
+        sourceDurationMs: actualDurationMs,
+        trimStartMs: clip.trimStartMs.clamp(0, nextTrimEnd - 500),
+        trimEndMs: nextTrimEnd,
+      );
+    }).toList();
+    if (!anyChanged) return;
     _currentProject = p.copyWith(clips: nextClips);
     _storage.saveProject(_currentProject!);
     notifyListeners();
@@ -431,6 +516,7 @@ class EditorController extends ChangeNotifier {
     _storage.saveProject(next);
     _lastAutoSavedAt = DateTime.now();
     notifyListeners();
+    saveCurrentProjectNow(refreshList: false, notify: false);
   }
 
 
@@ -545,12 +631,32 @@ class EditorController extends ChangeNotifier {
     );
   }
 
+  double _presetPitchSemitones(AudioEffectType effect) => switch (effect) {
+        AudioEffectType.male => -4.0,
+        AudioEffectType.monster => -8.5,
+        AudioEffectType.cave => -1.0,
+        AudioEffectType.robot => -1.0,
+        AudioEffectType.alien => 3.0,
+        AudioEffectType.female => 4.5,
+        AudioEffectType.baby => 6.5,
+        AudioEffectType.chipmunk => 7.5,
+        AudioEffectType.helium => 10.5,
+        _ => 0.0,
+      };
+
   void updateSelectedClipAudioEffect(AudioEffectType effect) {
     final p = _currentProject;
     final clip = selectedClip;
     if (p == null || clip == null) return;
+    final nextClip = clip.copyWith(audioEffect: effect);
     final nextClips = List<VideoClip>.from(p.clips);
-    nextClips[_selectedClipIndex] = clip.copyWith(audioEffect: effect);
+    nextClips[_selectedClipIndex] = nextClip;
+    WebAudioDspService.apply(
+      dsp: nextClip.audioDsp,
+      effectivePitchSemitones: nextClip.audioDsp.pitchSemitones.abs() > 0.1
+          ? nextClip.audioDsp.pitchSemitones
+          : _presetPitchSemitones(effect),
+    );
     _commitProject(p.copyWith(clips: nextClips));
   }
 
@@ -720,7 +826,7 @@ class EditorController extends ChangeNotifier {
     // 2. Split EVERY T2+ overlay video/image/audio/detached-audio track spanning playhead
     final nextOverlayTracks = <OverlayTrackItem>[];
     for (final item in p.overlayTracks) {
-      if (!isOverlayTrackLocked(item) &&
+      if (!isOverlayTrackLocked(item) && !(item.type == OverlayTrackType.audio && item.detachedFromClipId != null && isTrackLocked(99)) &&
           _playheadMs > item.startTimeMs + minMarginMs &&
           _playheadMs < item.endTimeMs - minMarginMs) {
         final secondId = _uuid.v4();
@@ -740,6 +846,8 @@ class EditorController extends ChangeNotifier {
         if (_overlayWaveforms.containsKey(item.id)) {
           _overlayWaveforms[secondId] = List<double>.from(_overlayWaveforms[item.id]!);
         }
+        _preserveOverlayDurationIds.add(first.id);
+        _preserveOverlayDurationIds.add(second.id);
         nextOverlayTracks.add(first);
         nextOverlayTracks.add(second);
         didSplit = true;
@@ -1197,11 +1305,18 @@ class EditorController extends ChangeNotifier {
     if (p == null || text.trim().isEmpty) return;
     final start = _playheadMs;
     final end = (start + 3500).clamp(start + 1000, p.totalDurationMs);
+    final safeTrackIdx = _resolveNonOverlappingTextTrackIndex(
+      p,
+      preferredTrackIndex: 0,
+      startTimeMs: start,
+      endTimeMs: end,
+    );
     final overlay = TextOverlay(
       id: _uuid.v4(),
       text: text.trim(),
       startTimeMs: start,
       endTimeMs: end,
+      trackIndex: safeTrackIdx,
     );
     _commitProject(p.copyWith(overlays: [...p.overlays, overlay]));
   }
@@ -1232,8 +1347,15 @@ class EditorController extends ChangeNotifier {
     final p = _currentProject;
     final clip = selectedClip;
     if (p == null || clip == null) return;
+    final nextClip = clip.copyWith(audioDsp: dsp);
     final nextClips = List<VideoClip>.from(p.clips);
-    nextClips[_selectedClipIndex] = clip.copyWith(audioDsp: dsp);
+    nextClips[_selectedClipIndex] = nextClip;
+    WebAudioDspService.apply(
+      dsp: dsp,
+      effectivePitchSemitones: dsp.pitchSemitones.abs() > 0.1
+          ? dsp.pitchSemitones
+          : _presetPitchSemitones(nextClip.audioEffect),
+    );
     _commitProject(p.copyWith(clips: nextClips));
   }
 
@@ -1327,23 +1449,65 @@ class EditorController extends ChangeNotifier {
   void resetSelectedClipDsp() => updateSelectedClipAudioDsp(const AudioDspConfig());
   void resetSelectedClipTransition() => updateSelectedClipTransition(TransitionType.none);
 
+  /// Ensures no two [TextOverlay] items overlap in time on the same [trackIndex].
+  int _resolveNonOverlappingTextTrackIndex(
+    VideoProject p, {
+    required int preferredTrackIndex,
+    required int startTimeMs,
+    required int endTimeMs,
+    String? excludeId,
+  }) {
+    var candidate = preferredTrackIndex < 0 ? 0 : preferredTrackIndex;
+    while (true) {
+      final hasOverlap = p.overlays.any((o) {
+        if (excludeId != null && o.id == excludeId) return false;
+        if (o.trackIndex != candidate) return false;
+        return startTimeMs < o.endTimeMs && endTimeMs > o.startTimeMs;
+      });
+      if (!hasOverlap) return candidate;
+      candidate++;
+    }
+  }
+
   // Text Overlay Editing, Moving & Resizing on Timeline + Canvas
   void updateTextOverlay(TextOverlay updated) {
     final p = _currentProject;
     if (p == null) return;
-    final next = p.overlays.map((o) => o.id == updated.id ? updated : o).toList();
+    final safeTrackIdx = _resolveNonOverlappingTextTrackIndex(
+      p,
+      preferredTrackIndex: updated.trackIndex,
+      startTimeMs: updated.startTimeMs,
+      endTimeMs: updated.endTimeMs,
+      excludeId: updated.id,
+    );
+    final resolved = updated.trackIndex == safeTrackIdx
+        ? updated
+        : updated.copyWith(trackIndex: safeTrackIdx);
+    final next = p.overlays.map((o) => o.id == resolved.id ? resolved : o).toList();
     _commitProject(p.copyWith(overlays: next));
   }
 
   void shiftTextOverlay(String id, int deltaMs) {
     final p = _currentProject;
-    if (p == null) return;
-    final maxMs = p.totalDurationMs;
+    if (p == null || deltaMs == 0) return;
+    const maxTimelineMs = 36000000;
     final next = p.overlays.map((o) {
       if (o.id != id) return o;
-      final dur = o.endTimeMs - o.startTimeMs;
-      final nextStart = (o.startTimeMs + deltaMs).clamp(0, (maxMs - dur).clamp(0, maxMs));
-      return o.copyWith(startTimeMs: nextStart, endTimeMs: nextStart + dur);
+      final dur = (o.endTimeMs - o.startTimeMs).clamp(300, maxTimelineMs);
+      final nextStart = (o.startTimeMs + deltaMs).clamp(0, maxTimelineMs - dur);
+      final nextEnd = nextStart + dur;
+      final safeTrackIdx = _resolveNonOverlappingTextTrackIndex(
+        p,
+        preferredTrackIndex: o.trackIndex,
+        startTimeMs: nextStart,
+        endTimeMs: nextEnd,
+        excludeId: o.id,
+      );
+      return o.copyWith(
+        startTimeMs: nextStart,
+        endTimeMs: nextEnd,
+        trackIndex: safeTrackIdx,
+      );
     }).toList();
     _commitProject(p.copyWith(overlays: next));
   }
@@ -1351,14 +1515,93 @@ class EditorController extends ChangeNotifier {
   void trimTextOverlay(String id, {int startDeltaMs = 0, int endDeltaMs = 0}) {
     final p = _currentProject;
     if (p == null) return;
-    final maxMs = p.totalDurationMs;
+    const maxTimelineMs = 36000000;
     final next = p.overlays.map((o) {
       if (o.id != id) return o;
       final nextStart = (o.startTimeMs + startDeltaMs).clamp(0, o.endTimeMs - 300);
-      final nextEnd = (o.endTimeMs + endDeltaMs).clamp(nextStart + 300, maxMs);
-      return o.copyWith(startTimeMs: nextStart, endTimeMs: nextEnd);
+      final nextEnd = (o.endTimeMs + endDeltaMs).clamp(nextStart + 300, maxTimelineMs);
+      final safeTrackIdx = _resolveNonOverlappingTextTrackIndex(
+        p,
+        preferredTrackIndex: o.trackIndex,
+        startTimeMs: nextStart,
+        endTimeMs: nextEnd,
+        excludeId: o.id,
+      );
+      return o.copyWith(
+        startTimeMs: nextStart,
+        endTimeMs: nextEnd,
+        trackIndex: safeTrackIdx,
+      );
     }).toList();
     _commitProject(p.copyWith(overlays: next));
+  }
+
+  /// Ensures no two items of the same track type (video/audio/image) ever overlap
+  /// in time on the same [trackIndex]. If the target slot is free, keeps it;
+  /// otherwise moves the item up to the next free higher track.
+  int _resolveNonOverlappingTrackIndex(
+    VideoProject p, {
+    required OverlayTrackType type,
+    required int preferredTrackIndex,
+    required int startTimeMs,
+    required int endTimeMs,
+    String? excludeId,
+  }) {
+    var candidate = preferredTrackIndex < 0 ? 0 : preferredTrackIndex;
+    while (true) {
+      final hasOverlap = p.overlayTracks.any((t) {
+        if (excludeId != null && t.id == excludeId) return false;
+        if (t.type != type) return false;
+        if (t.trackIndex != candidate) return false;
+        return startTimeMs < t.endTimeMs && endTimeMs > t.startTimeMs;
+      });
+      if (!hasOverlap) return candidate;
+      candidate++;
+    }
+  }
+
+  /// Resolves overlaps across all overlay tracks when opening a saved project.
+  VideoProject _normalizeNonOverlappingTracks(VideoProject p) {
+    final placed = <OverlayTrackItem>[];
+    bool changed = false;
+    for (final item in p.overlayTracks) {
+      var candidate = item.trackIndex < 0 ? 0 : item.trackIndex;
+      while (placed.any((t) =>
+          t.type == item.type &&
+          t.trackIndex == candidate &&
+          item.startTimeMs < t.endTimeMs &&
+          item.endTimeMs > t.startTimeMs)) {
+        candidate++;
+      }
+      if (candidate != item.trackIndex) {
+        changed = true;
+        placed.add(item.copyWith(trackIndex: candidate));
+      } else {
+        placed.add(item);
+      }
+    }
+    final placedText = <TextOverlay>[];
+    bool textChanged = false;
+    for (final ov in p.overlays) {
+      var candidate = ov.trackIndex < 0 ? 0 : ov.trackIndex;
+      while (placedText.any((o) =>
+          o.trackIndex == candidate &&
+          ov.startTimeMs < o.endTimeMs &&
+          ov.endTimeMs > o.startTimeMs)) {
+        candidate++;
+      }
+      if (candidate != ov.trackIndex) {
+        textChanged = true;
+        placedText.add(ov.copyWith(trackIndex: candidate));
+      } else {
+        placedText.add(ov);
+      }
+    }
+    if (!changed && !textChanged) return p;
+    return p.copyWith(
+      overlayTracks: changed ? placed : p.overlayTracks,
+      overlays: textChanged ? placedText : p.overlays,
+    );
   }
 
   // Multi-Line Overlay Video / Audio Track Management
@@ -1392,13 +1635,74 @@ class EditorController extends ChangeNotifier {
     _commitProject(p.copyWith(overlayTracks: [...p.overlayTracks, item]));
   }
 
+  void updateOverlayTrackAdjustments(String id, ColorAdjustments adj) {
+    final p = _currentProject;
+    if (p == null) return;
+    final next = p.overlayTracks.map((t) {
+      if (t.id != id || isOverlayTrackLocked(t)) return t;
+      return t.copyWith(adjustments: adj);
+    }).toList();
+    _commitProject(p.copyWith(overlayTracks: next));
+  }
+
+  void updateOverlayTrackAudioEffect(String id, AudioEffectType effect) {
+    final p = _currentProject;
+    if (p == null) return;
+    OverlayTrackItem? changedItem;
+    final next = p.overlayTracks.map((t) {
+      if (t.id != id || isOverlayTrackLocked(t)) return t;
+      changedItem = t.copyWith(audioEffect: effect);
+      return changedItem!;
+    }).toList();
+    if (changedItem != null) {
+      WebAudioDspService.apply(
+        dsp: changedItem!.audioDsp,
+        effectivePitchSemitones: changedItem!.audioDsp.pitchSemitones.abs() > 0.1
+            ? changedItem!.audioDsp.pitchSemitones
+            : _presetPitchSemitones(effect),
+      );
+      _commitProject(p.copyWith(overlayTracks: next));
+    }
+  }
+
+  void updateOverlayTrackAudioDsp(String id, AudioDspConfig dsp) {
+    final p = _currentProject;
+    if (p == null) return;
+    OverlayTrackItem? changedItem;
+    final next = p.overlayTracks.map((t) {
+      if (t.id != id || isOverlayTrackLocked(t)) return t;
+      changedItem = t.copyWith(audioDsp: dsp);
+      return changedItem!;
+    }).toList();
+    if (changedItem != null) {
+      WebAudioDspService.apply(
+        dsp: dsp,
+        effectivePitchSemitones: dsp.pitchSemitones.abs() > 0.1
+            ? dsp.pitchSemitones
+            : _presetPitchSemitones(changedItem!.audioEffect),
+      );
+      _commitProject(p.copyWith(overlayTracks: next));
+    }
+  }
+
   void updateOverlayTrack(OverlayTrackItem updated) {
     final p = _currentProject;
     if (p == null) return;
     final existingIdx = p.overlayTracks.indexWhere((t) => t.id == updated.id);
     if (existingIdx < 0 || isOverlayTrackLocked(p.overlayTracks[existingIdx])) return;
+    final safeTrackIdx = _resolveNonOverlappingTrackIndex(
+      p,
+      type: updated.type,
+      preferredTrackIndex: updated.trackIndex,
+      startTimeMs: updated.startTimeMs,
+      endTimeMs: updated.endTimeMs,
+      excludeId: updated.id,
+    );
+    final resolved = safeTrackIdx == updated.trackIndex
+        ? updated
+        : updated.copyWith(trackIndex: safeTrackIdx);
     final next = p.overlayTracks
-        .map((t) => t.id == updated.id ? updated : t)
+        .map((t) => t.id == resolved.id ? resolved : t)
         .toList();
     _commitProject(p.copyWith(overlayTracks: next));
   }
@@ -1434,25 +1738,31 @@ class EditorController extends ChangeNotifier {
 
   void shiftOverlayTrack(String id, int deltaMs) {
     final p = _currentProject;
-    if (p == null) return;
-    final maxMs = p.totalDurationMs;
+    if (p == null || deltaMs == 0) return;
+    const maxTimelineMs = 36000000;
+    bool changed = false;
     final next = p.overlayTracks.map((t) {
       if (t.id != id || isOverlayTrackLocked(t)) return t;
-      final dur = t.endTimeMs - t.startTimeMs;
-      final nextStart = (t.startTimeMs + deltaMs).clamp(0, (maxMs - dur).clamp(0, maxMs));
+      final dur = (t.endTimeMs - t.startTimeMs).clamp(300, maxTimelineMs);
+      final nextStart = (t.startTimeMs + deltaMs).clamp(0, maxTimelineMs - dur);
+      if (nextStart == t.startTimeMs) return t;
+      changed = true;
       return t.copyWith(startTimeMs: nextStart, endTimeMs: nextStart + dur);
     }).toList();
-    _commitProject(p.copyWith(overlayTracks: next));
+    if (changed) {
+      _commitProject(p.copyWith(overlayTracks: next));
+    }
   }
 
   void trimOverlayTrack(String id, {int startDeltaMs = 0, int endDeltaMs = 0}) {
     final p = _currentProject;
     if (p == null) return;
-    final maxMs = p.totalDurationMs;
+    _preserveOverlayDurationIds.add(id);
+    const maxTimelineMs = 36000000;
     final next = p.overlayTracks.map((t) {
       if (t.id != id || isOverlayTrackLocked(t)) return t;
       final nextStart = (t.startTimeMs + startDeltaMs).clamp(0, t.endTimeMs - 300);
-      final nextEnd = (t.endTimeMs + endDeltaMs).clamp(nextStart + 300, maxMs);
+      final nextEnd = (t.endTimeMs + endDeltaMs).clamp(nextStart + 300, maxTimelineMs);
       final appliedStartDelta = nextStart - t.startTimeMs;
       final nextSourceStart = (t.sourceStartMs + appliedStartDelta).clamp(0, 36000000);
       return t.copyWith(
@@ -1526,15 +1836,30 @@ class EditorController extends ChangeNotifier {
     unawaited(_loadOverlayMediaPreviews(trackItem.id, trackItem.sourcePath, trackItem.type));
   }
 
-  /// Syncs the TRUE full video duration once an imported track's VideoPlayer initializes.
+  /// Syncs true duration ONLY for freshly imported full-length tracks using a
+  /// placeholder duration. NEVER overwrites cut, split, trimmed, detached, or
+  /// T1-demoted clips back to the full source video duration.
   void syncOverlayMediaDuration(String overlayId, int actualDurationMs) {
     final p = _currentProject;
     if (p == null || actualDurationMs <= 500) return;
     bool changed = false;
     final next = p.overlayTracks.map((t) {
       if (t.id != overlayId) return t;
+      // Preserve exact cut/trimmed/demoted/detached/split duration
+      final isProtected = _preserveOverlayDurationIds.contains(t.id) ||
+          t.sourceStartMs > 0 ||
+          t.detachedFromClipId != null ||
+          t.label.startsWith('From T1');
+      if (isProtected) return t;
+
       final currentDur = t.endTimeMs - t.startTimeMs;
       if ((currentDur - actualDurationMs).abs() < 200) return t;
+      // If clip is shorter than source and NOT a fresh placeholder, assume it was intentionally cut/trimmed.
+      final looksLikeFreshPlaceholder =
+          currentDur == 5000 || currentDur == 8000 || currentDur == 10000;
+      if (currentDur < actualDurationMs && !looksLikeFreshPlaceholder) {
+        return t;
+      }
       changed = true;
       return t.copyWith(endTimeMs: t.startTimeMs + actualDurationMs);
     }).toList();
@@ -1549,7 +1874,7 @@ class EditorController extends ChangeNotifier {
   void detachAudioFromSelectedClip() {
     final p = _currentProject;
     final clip = selectedClip;
-    if (p == null || clip == null || clip.isAudioDetached || isTrackLocked(1)) return;
+    if (p == null || clip == null || clip.isAudioDetached || isTrackLocked(1) || isTrackLocked(99)) return;
 
     int startMs = 0;
     for (int i = 0; i < _selectedClipIndex; i++) {
@@ -1832,25 +2157,709 @@ class EditorController extends ChangeNotifier {
     _commitProject(p.copyWith(overlayTracks: next));
   }
 
-  // Reorder track layer stacking (T2..T7 move up or down)
-  void moveTrackLayerUp(String id) {
-    final p = _currentProject;
-    if (p == null) return;
-    final next = p.overlayTracks.map((t) {
-      if (t.id != id) return t;
-      return t.copyWith(trackIndex: (t.trackIndex + 1).clamp(0, 19));
-    }).toList();
-    _commitProject(p.copyWith(overlayTracks: next));
+  /// Returns true only if [targetTrackIndex] has NO overlapping item of the same [type].
+  bool isOverlayTrackSlotFree(
+    VideoProject p, {
+    required OverlayTrackType type,
+    required int targetTrackIndex,
+    required int startTimeMs,
+    required int endTimeMs,
+    String? excludeId,
+  }) {
+    if (targetTrackIndex < 0 || targetTrackIndex > 19) return false;
+    return !p.overlayTracks.any((t) {
+      if (excludeId != null && t.id == excludeId) return false;
+      if (t.type != type) return false;
+      if (t.trackIndex != targetTrackIndex) return false;
+      return startTimeMs < t.endTimeMs && endTimeMs > t.startTimeMs;
+    });
   }
 
-  void moveTrackLayerDown(String id) {
+  /// Returns true only if [targetTrackIndex] has NO overlapping [TextOverlay].
+  bool isTextTrackSlotFree(
+    VideoProject p, {
+    required int targetTrackIndex,
+    required int startTimeMs,
+    required int endTimeMs,
+    String? excludeId,
+  }) {
+    if (targetTrackIndex < 0 || targetTrackIndex > 19) return false;
+    return !p.overlays.any((o) {
+      if (excludeId != null && o.id == excludeId) return false;
+      if (o.trackIndex != targetTrackIndex) return false;
+      return startTimeMs < o.endTimeMs && endTimeMs > o.startTimeMs;
+    });
+  }
+
+  /// Moves a video/image/audio overlay item to [targetTrackIndex].
+  /// If overlapping item(s) exist at that same time on [targetTrackIndex],
+  /// SWAPS their track placement cleanly instead of blocking.
+  bool moveOverlayTrackToTrack(String id, int targetTrackIndex) {
     final p = _currentProject;
-    if (p == null) return;
+    if (p == null) return false;
+    final idx = p.overlayTracks.indexWhere((t) => t.id == id);
+    if (idx < 0) return false;
+    final item = p.overlayTracks[idx];
+    if (isOverlayTrackLocked(item)) return false;
+    final clamped = targetTrackIndex.clamp(0, 19);
+    if (clamped == item.trackIndex) return false;
+    if (isTrackLocked(item.type == OverlayTrackType.audio ? 100 + clamped : clamped + 2)) {
+      return false;
+    }
+    final oldTrack = item.trackIndex;
     final next = p.overlayTracks.map((t) {
-      if (t.id != id) return t;
-      return t.copyWith(trackIndex: (t.trackIndex - 1).clamp(0, 19));
+      if (t.id == item.id) {
+        return t.copyWith(trackIndex: clamped);
+      }
+      if (t.type == item.type &&
+          t.trackIndex == clamped &&
+          item.startTimeMs < t.endTimeMs &&
+          item.endTimeMs > t.startTimeMs) {
+        return t.copyWith(trackIndex: oldTrack);
+      }
+      return t;
     }).toList();
     _commitProject(p.copyWith(overlayTracks: next));
+    return true;
+  }
+
+  /// Moves a video/image/audio overlay item to [targetTrackIndex] at [targetStartTimeMs].
+  /// Moves smoothly into free space, OR swaps track placement with overlapping item(s).
+  bool moveOverlayTrackToTrackAndTime(
+    String id,
+    int targetTrackIndex,
+    int targetStartTimeMs,
+  ) {
+    final p = _currentProject;
+    if (p == null) return false;
+    final idx = p.overlayTracks.indexWhere((t) => t.id == id);
+    if (idx < 0) return false;
+    final item = p.overlayTracks[idx];
+    if (isOverlayTrackLocked(item)) return false;
+    final clampedTrack = targetTrackIndex.clamp(0, 19);
+    if (isTrackLocked(item.type == OverlayTrackType.audio ? 100 + clampedTrack : clampedTrack + 2)) {
+      return false;
+    }
+    const maxTimelineMs = 36000000;
+    final dur = (item.endTimeMs - item.startTimeMs).clamp(300, maxTimelineMs);
+    final nextStart = targetStartTimeMs.clamp(0, maxTimelineMs - dur);
+    final nextEnd = nextStart + dur;
+    if (clampedTrack == item.trackIndex && nextStart == item.startTimeMs) return false;
+    final oldTrack = item.trackIndex;
+    final next = p.overlayTracks.map((t) {
+      if (t.id == item.id) {
+        return t.copyWith(
+          trackIndex: clampedTrack,
+          startTimeMs: nextStart,
+          endTimeMs: nextEnd,
+        );
+      }
+      if (clampedTrack != oldTrack &&
+          t.type == item.type &&
+          t.trackIndex == clampedTrack &&
+          nextStart < t.endTimeMs &&
+          nextEnd > t.startTimeMs) {
+        return t.copyWith(trackIndex: oldTrack);
+      }
+      return t;
+    }).toList();
+    _commitProject(p.copyWith(overlayTracks: next));
+    return true;
+  }
+
+  /// Moves a text overlay to [targetTrackIndex] at [targetStartTimeMs].
+  /// Moves smoothly into free space, OR swaps track placement with overlapping text(s).
+  bool moveTextOverlayToTrackAndTime(
+    String id,
+    int targetTrackIndex,
+    int targetStartTimeMs,
+  ) {
+    final p = _currentProject;
+    if (p == null) return false;
+    final idx = p.overlays.indexWhere((o) => o.id == id);
+    if (idx < 0) return false;
+    final item = p.overlays[idx];
+    final clampedTrack = targetTrackIndex.clamp(0, 19);
+    const maxTimelineMs = 36000000;
+    final dur = (item.endTimeMs - item.startTimeMs).clamp(300, maxTimelineMs);
+    final nextStart = targetStartTimeMs.clamp(0, maxTimelineMs - dur);
+    final nextEnd = nextStart + dur;
+    if (clampedTrack == item.trackIndex && nextStart == item.startTimeMs) return false;
+    final oldTrack = item.trackIndex;
+    final next = p.overlays.map((o) {
+      if (o.id == item.id) {
+        return o.copyWith(
+          trackIndex: clampedTrack,
+          startTimeMs: nextStart,
+          endTimeMs: nextEnd,
+        );
+      }
+      if (clampedTrack != oldTrack &&
+          o.trackIndex == clampedTrack &&
+          nextStart < o.endTimeMs &&
+          nextEnd > o.startTimeMs) {
+        return o.copyWith(trackIndex: oldTrack);
+      }
+      return o;
+    }).toList();
+    _commitProject(p.copyWith(overlays: next));
+    return true;
+  }
+
+  bool moveOverlayTrackByDelta(String id, int trackDelta) {
+    final p = _currentProject;
+    if (p == null || trackDelta == 0) return false;
+    final idx = p.overlayTracks.indexWhere((t) => t.id == id);
+    if (idx < 0) return false;
+    final item = p.overlayTracks[idx];
+    return moveOverlayTrackToTrack(id, item.trackIndex + trackDelta);
+  }
+
+  /// Moves a text overlay to [targetTrackIndex], swapping placement if occupied.
+  bool moveTextOverlayToTrack(String id, int targetTrackIndex) {
+    final p = _currentProject;
+    if (p == null) return false;
+    final idx = p.overlays.indexWhere((o) => o.id == id);
+    if (idx < 0) return false;
+    final item = p.overlays[idx];
+    final clamped = targetTrackIndex.clamp(0, 19);
+    if (clamped == item.trackIndex) return false;
+    final oldTrack = item.trackIndex;
+    final next = p.overlays.map((o) {
+      if (o.id == item.id) {
+        return o.copyWith(trackIndex: clamped);
+      }
+      if (o.trackIndex == clamped &&
+          item.startTimeMs < o.endTimeMs &&
+          item.endTimeMs > o.startTimeMs) {
+        return o.copyWith(trackIndex: oldTrack);
+      }
+      return o;
+    }).toList();
+    _commitProject(p.copyWith(overlays: next));
+    return true;
+  }
+
+  bool moveTextOverlayByDelta(String id, int trackDelta) {
+    final p = _currentProject;
+    if (p == null || trackDelta == 0) return false;
+    final idx = p.overlays.indexWhere((o) => o.id == id);
+    if (idx < 0) return false;
+    return moveTextOverlayToTrack(id, p.overlays[idx].trackIndex + trackDelta);
+  }
+
+  // Reorder track layer stacking (moves ONLY when the destination track slot is free)
+  bool moveTrackLayerUp(String id) => moveOverlayTrackByDelta(id, 1);
+
+  bool moveTrackLayerDown(String id) => moveOverlayTrackByDelta(id, -1);
+
+  /// Moves a video/image overlay item from T2+ straight into Main Track T1:
+  /// - position == 'start'    : inserts at the very beginning of T1
+  /// - position == 'playhead' : splits the T1 clip under playhead & inserts inside
+  /// - position == 'end'      : appends at the very end of T1
+  bool promoteOverlayToMainTrack(String overlayId, {String position = 'playhead'}) {
+    final p = _currentProject;
+    if (p == null) return false;
+    final idx = p.overlayTracks.indexWhere((t) => t.id == overlayId);
+    if (idx < 0) return false;
+    final ov = p.overlayTracks[idx];
+    if (ov.type == OverlayTrackType.audio || ov.sourcePath.trim().isEmpty) return false;
+    if (isOverlayTrackLocked(ov) || isTrackLocked(1)) return false;
+
+    final dur = (ov.endTimeMs - ov.startTimeMs).clamp(500, 36000000);
+    final newClip = VideoClip(
+      id: _uuid.v4(),
+      sourcePath: ov.sourcePath,
+      sourceDurationMs: ov.sourceStartMs + dur,
+      trimStartMs: ov.sourceStartMs,
+      trimEndMs: ov.sourceStartMs + dur,
+      volume: ov.volume,
+      isMuted: ov.isMuted,
+      adjustments: ov.adjustments,
+      audioEffect: ov.audioEffect,
+      audioDsp: ov.audioDsp,
+      denoiseStrength: ov.denoiseStrength,
+      chromaKey: ov.chromaKey,
+      isAudioDetached: ov.isAudioDetached,
+    );
+
+    final nextClips = List<VideoClip>.from(p.clips);
+    if (position == 'start') {
+      nextClips.insert(0, newClip);
+    } else if (position == 'end' || nextClips.isEmpty) {
+      nextClips.add(newClip);
+    } else {
+      // Split-insert right inside the clip at playhead
+      int cursor = 0;
+      int insertAt = nextClips.length;
+      for (int i = 0; i < nextClips.length; i++) {
+        final c = nextClips[i];
+        final cDur = c.effectiveDurationMs;
+        if (_playheadMs <= cursor + 120) {
+          insertAt = i;
+          break;
+        }
+        if (_playheadMs >= cursor + cDur - 120) {
+          insertAt = i + 1;
+          cursor += cDur;
+          continue;
+        }
+        if (_playheadMs > cursor && _playheadMs < cursor + cDur) {
+          final offsetInClip = ((_playheadMs - cursor) * c.speed).round();
+          final splitPoint = (c.trimStartMs + offsetInClip)
+              .clamp(c.trimStartMs + 250, c.trimEndMs - 250);
+          final left = c.copyWith(trimEndMs: splitPoint);
+          final right = c.copyWith(id: _uuid.v4(), trimStartMs: splitPoint);
+          nextClips.removeAt(i);
+          nextClips.insert(i, right);
+          nextClips.insert(i, newClip);
+          nextClips.insert(i, left);
+          insertAt = -1;
+          break;
+        }
+        cursor += cDur;
+      }
+      if (insertAt >= 0) {
+        nextClips.insert(insertAt.clamp(0, nextClips.length), newClip);
+      }
+    }
+
+    // Preserve the promoted clip's real extracted frames for T1 rendering!
+    final ovThumbs = _overlayThumbnails[overlayId];
+    if (ovThumbs != null && ovThumbs.isNotEmpty) {
+      _sourceThumbnails[ov.sourcePath] = ovThumbs;
+    } else if (_thumbnails.isNotEmpty && p.clips.isNotEmpty) {
+      _sourceThumbnails.putIfAbsent(p.clips.first.sourcePath, () => _thumbnails);
+    }
+    final nextOverlays = List<OverlayTrackItem>.from(p.overlayTracks)..removeAt(idx);
+    _selectedOverlayId = null;
+    _commitProject(p.copyWith(clips: nextClips, overlayTracks: nextOverlays));
+    return true;
+  }
+
+  /// Moves a Main Track (T1) clip earlier (left) by swapping order with the previous clip.
+  bool moveMainClipEarlier(int clipIndex) {
+    final p = _currentProject;
+    if (p == null || p.clips.length <= 1 || isTrackLocked(1)) return false;
+    if (clipIndex <= 0 || clipIndex >= p.clips.length) return false;
+    final nextClips = List<VideoClip>.from(p.clips);
+    final tmp = nextClips[clipIndex - 1];
+    nextClips[clipIndex - 1] = nextClips[clipIndex];
+    nextClips[clipIndex] = tmp;
+    _selectedClipIndex = clipIndex - 1;
+    _commitProject(p.copyWith(clips: nextClips));
+    return true;
+  }
+
+  /// Moves a Main Track (T1) clip later (right) by swapping order with the next clip.
+  bool moveMainClipLater(int clipIndex) {
+    final p = _currentProject;
+    if (p == null || p.clips.length <= 1 || isTrackLocked(1)) return false;
+    if (clipIndex < 0 || clipIndex >= p.clips.length - 1) return false;
+    final nextClips = List<VideoClip>.from(p.clips);
+    final tmp = nextClips[clipIndex + 1];
+    nextClips[clipIndex + 1] = nextClips[clipIndex];
+    nextClips[clipIndex] = tmp;
+    _selectedClipIndex = clipIndex + 1;
+    _commitProject(p.copyWith(clips: nextClips));
+    return true;
+  }
+
+  /// Swaps an overlay clip (video/image/audio) earlier or later with its neighbor
+  /// on the exact SAME track, preserving each clip's own duration with zero overlap.
+  bool swapOverlayWithNeighbor(String overlayId, {required bool moveEarlier}) {
+    final p = _currentProject;
+    if (p == null) return false;
+    final idx = p.overlayTracks.indexWhere((t) => t.id == overlayId);
+    if (idx < 0) return false;
+    final item = p.overlayTracks[idx];
+    if (isOverlayTrackLocked(item)) return false;
+
+    final siblings = p.overlayTracks
+        .where((t) => t.type == item.type && t.trackIndex == item.trackIndex)
+        .toList()
+      ..sort((a, b) => a.startTimeMs.compareTo(b.startTimeMs));
+
+    final pos = siblings.indexWhere((t) => t.id == item.id);
+    final neighborPos = moveEarlier ? pos - 1 : pos + 1;
+    if (pos < 0 || neighborPos < 0 || neighborPos >= siblings.length) return false;
+
+    final left = moveEarlier ? siblings[neighborPos] : siblings[pos];
+    final right = moveEarlier ? siblings[pos] : siblings[neighborPos];
+    final leftDur = (left.endTimeMs - left.startTimeMs).clamp(300, 36000000);
+    final rightDur = (right.endTimeMs - right.startTimeMs).clamp(300, 36000000);
+    final anchorStart = left.startTimeMs;
+    final gap = (right.startTimeMs - left.endTimeMs).clamp(0, 36000000);
+
+    // Swap their order in time cleanly while keeping any gap intact
+    final newRightStart = anchorStart;
+    final newRightEnd = newRightStart + rightDur;
+    final newLeftStart = newRightEnd + gap;
+    final newLeftEnd = newLeftStart + leftDur;
+
+    final next = p.overlayTracks.map((t) {
+      if (t.id == right.id) {
+        return t.copyWith(startTimeMs: newRightStart, endTimeMs: newRightEnd);
+      }
+      if (t.id == left.id) {
+        return t.copyWith(startTimeMs: newLeftStart, endTimeMs: newLeftEnd);
+      }
+      return t;
+    }).toList();
+    _commitProject(p.copyWith(overlayTracks: next));
+    return true;
+  }
+
+  /// Swaps a TextOverlay earlier or later with its neighbor on the exact SAME text track.
+  bool swapTextWithNeighbor(String overlayId, {required bool moveEarlier}) {
+    final p = _currentProject;
+    if (p == null) return false;
+    final idx = p.overlays.indexWhere((o) => o.id == overlayId);
+    if (idx < 0) return false;
+    final item = p.overlays[idx];
+
+    final siblings = p.overlays
+        .where((o) => o.trackIndex == item.trackIndex)
+        .toList()
+      ..sort((a, b) => a.startTimeMs.compareTo(b.startTimeMs));
+
+    final pos = siblings.indexWhere((o) => o.id == item.id);
+    final neighborPos = moveEarlier ? pos - 1 : pos + 1;
+    if (pos < 0 || neighborPos < 0 || neighborPos >= siblings.length) return false;
+
+    final left = moveEarlier ? siblings[neighborPos] : siblings[pos];
+    final right = moveEarlier ? siblings[pos] : siblings[neighborPos];
+    final leftDur = (left.endTimeMs - left.startTimeMs).clamp(300, 36000000);
+    final rightDur = (right.endTimeMs - right.startTimeMs).clamp(300, 36000000);
+    final anchorStart = left.startTimeMs;
+    final gap = (right.startTimeMs - left.endTimeMs).clamp(0, 36000000);
+
+    final newRightStart = anchorStart;
+    final newRightEnd = newRightStart + rightDur;
+    final newLeftStart = newRightEnd + gap;
+    final newLeftEnd = newLeftStart + leftDur;
+
+    final next = p.overlays.map((o) {
+      if (o.id == right.id) {
+        return o.copyWith(startTimeMs: newRightStart, endTimeMs: newRightEnd);
+      }
+      if (o.id == left.id) {
+        return o.copyWith(startTimeMs: newLeftStart, endTimeMs: newLeftEnd);
+      }
+      return o;
+    }).toList();
+    _commitProject(p.copyWith(overlays: next));
+    return true;
+  }
+
+  /// Inserts ANY imported MediaLibraryItem (video/image) directly into Main Track (T1)
+  /// at 'start', 'playhead' (split-ripple insert inside the clip seam), or 'end'.
+  /// Extracts & caches real thumbnail frames for the new sourcePath immediately.
+  Future<void> insertMediaIntoMainTrack(
+    MediaLibraryItem item, {
+    required String position,
+  }) async {
+    final p = _currentProject;
+    if (p == null || item.type == OverlayTrackType.audio || item.sourcePath.trim().isEmpty) return;
+    if (isTrackLocked(1)) return;
+
+    int dur = item.durationMs > 500 ? item.durationMs : 5000;
+    try {
+      final meta = await _engine.getMediaMetadata(item.sourcePath);
+      if (meta.durationMs > 500) dur = meta.durationMs;
+    } catch (_) {}
+
+    final newClip = VideoClip(
+      id: _uuid.v4(),
+      sourcePath: item.sourcePath,
+      sourceDurationMs: dur,
+      trimStartMs: 0,
+      trimEndMs: dur,
+      volume: 1.0,
+    );
+
+    final nextClips = List<VideoClip>.from(p.clips);
+    if (position == 'start') {
+      nextClips.insert(0, newClip);
+      _selectedClipIndex = 0;
+    } else if (position == 'end' || nextClips.isEmpty) {
+      nextClips.add(newClip);
+      _selectedClipIndex = nextClips.length - 1;
+    } else {
+      int cursor = 0;
+      int insertAt = nextClips.length;
+      for (int i = 0; i < nextClips.length; i++) {
+        final c = nextClips[i];
+        final cDur = c.effectiveDurationMs;
+        if (_playheadMs <= cursor + 120) {
+          insertAt = i;
+          break;
+        }
+        if (_playheadMs >= cursor + cDur - 120) {
+          insertAt = i + 1;
+          cursor += cDur;
+          continue;
+        }
+        if (_playheadMs > cursor && _playheadMs < cursor + cDur) {
+          final offsetInClip = ((_playheadMs - cursor) * c.speed).round();
+          final splitPoint = (c.trimStartMs + offsetInClip)
+              .clamp(c.trimStartMs + 250, c.trimEndMs - 250);
+          final left = c.copyWith(trimEndMs: splitPoint);
+          final right = c.copyWith(id: _uuid.v4(), trimStartMs: splitPoint);
+          nextClips.removeAt(i);
+          nextClips.insert(i, right);
+          nextClips.insert(i, newClip);
+          nextClips.insert(i, left);
+          _selectedClipIndex = i + 1;
+          insertAt = -1;
+          break;
+        }
+        cursor += cDur;
+      }
+      if (insertAt >= 0) {
+        final safeIdx = insertAt.clamp(0, nextClips.length);
+        nextClips.insert(safeIdx, newClip);
+        _selectedClipIndex = safeIdx;
+      }
+    }
+
+    _commitProject(p.copyWith(clips: nextClips));
+
+    // Extract & cache this new clip's own real frames into _sourceThumbnails!
+    if (!_sourceThumbnails.containsKey(item.sourcePath)) {
+      try {
+        final frames = await _engine.generateThumbnails(path: item.sourcePath, count: 10);
+        if (frames.isNotEmpty) {
+          _sourceThumbnails[item.sourcePath] = frames;
+          notifyListeners();
+        }
+      } catch (_) {}
+    }
+  }
+
+  /// Inserts ANY imported MediaLibraryItem onto a chosen overlay/audio track
+  /// at 'start' (0ms), 'playhead', or 'end' (after existing clips on that track).
+  void insertMediaItemAtPosition(
+    MediaLibraryItem item, {
+    required String position,
+    int? targetTrackIndex,
+  }) {
+    final p = _currentProject;
+    if (p == null) return;
+    final dur = item.durationMs > 500 ? item.durationMs : 4000;
+    final preferredTrack = targetTrackIndex ?? _nextUnusedTrackIndex(p, item.type);
+
+    int startMs;
+    if (position == 'start') {
+      startMs = 0;
+    } else if (position == 'end') {
+      final sameTrack = p.overlayTracks
+          .where((t) => t.type == item.type && t.trackIndex == preferredTrack);
+      int lastEnd = p.totalDurationMs;
+      for (final t in sameTrack) {
+        if (t.endTimeMs > lastEnd) lastEnd = t.endTimeMs;
+      }
+      startMs = lastEnd;
+    } else {
+      startMs = _playheadMs;
+    }
+    final endMs = startMs + dur;
+
+    final safeTrackIdx = _resolveNonOverlappingTrackIndex(
+      p,
+      type: item.type,
+      preferredTrackIndex: preferredTrack,
+      startTimeMs: startMs,
+      endTimeMs: endMs,
+    );
+
+    final trackItem = OverlayTrackItem(
+      id: _uuid.v4(),
+      type: item.type,
+      label: item.name,
+      sourcePath: item.sourcePath,
+      startTimeMs: startMs,
+      endTimeMs: endMs,
+      trackIndex: safeTrackIdx,
+      volume: item.type == OverlayTrackType.audio ? 0.35 : 1.0,
+    );
+    _commitProject(p.copyWith(overlayTracks: [...p.overlayTracks, trackItem]));
+    if (item.sourcePath.isNotEmpty) {
+      unawaited(_loadOverlayMediaPreviews(trackItem.id, item.sourcePath, item.type));
+    }
+  }
+
+  /// Lifts a clip off Main Track T1 up onto a target overlay track (0=T2, 1=T3, ...).
+  /// Returns the actual non-overlapping track index used, or null if blocked.
+  int? demoteMainClipToTrack(int clipIndex, {int preferredTrackIndex = 0}) {
+    final p = _currentProject;
+    if (p == null || p.clips.length <= 1) return null;
+    if (clipIndex < 0 || clipIndex >= p.clips.length || isTrackLocked(1)) return null;
+    final clip = p.clips[clipIndex];
+    int startMs = 0;
+    for (int i = 0; i < clipIndex; i++) {
+      startMs += p.clips[i].effectiveDurationMs;
+    }
+    final endMs = startMs + clip.effectiveDurationMs;
+    final clampedPref = preferredTrackIndex < 0 ? 0 : preferredTrackIndex;
+    final safeTrackIdx = _resolveNonOverlappingTrackIndex(
+      p,
+      type: OverlayTrackType.video,
+      preferredTrackIndex: clampedPref,
+      startTimeMs: startMs,
+      endTimeMs: endMs,
+    );
+    final cutDurMs = clip.effectiveDurationMs;
+    final labelSec = (cutDurMs / 1000.0).toStringAsFixed(1);
+    final newOv = OverlayTrackItem(
+      id: _uuid.v4(),
+      type: OverlayTrackType.video,
+      label: 'From T1 (${labelSec}s)',
+      sourcePath: clip.sourcePath,
+      startTimeMs: startMs,
+      endTimeMs: endMs,
+      sourceStartMs: clip.trimStartMs,
+      trackIndex: safeTrackIdx,
+      volume: clip.volume,
+      isMuted: clip.isMuted,
+      chromaKey: clip.chromaKey,
+      adjustments: clip.adjustments,
+      audioEffect: clip.audioEffect,
+      audioDsp: clip.audioDsp,
+      denoiseStrength: clip.denoiseStrength,
+      isAudioDetached: clip.isAudioDetached,
+    );
+
+    // Slice exact thumbnail frames for this cut range [trimStartMs, trimEndMs]
+    final srcThumbs = _sourceThumbnails[clip.sourcePath] ?? _thumbnails;
+    bool hasSlicedThumbs = false;
+    if (srcThumbs.isNotEmpty && clip.sourceDurationMs > 0) {
+      final startIdx = ((clip.trimStartMs / clip.sourceDurationMs) * srcThumbs.length)
+          .floor()
+          .clamp(0, srcThumbs.length - 1);
+      final endIdx = ((clip.trimEndMs / clip.sourceDurationMs) * srcThumbs.length)
+          .ceil()
+          .clamp(startIdx + 1, srcThumbs.length);
+      _overlayThumbnails[newOv.id] = srcThumbs.sublist(startIdx, endIdx);
+      hasSlicedThumbs = true;
+    }
+
+    final nextClips = List<VideoClip>.from(p.clips)..removeAt(clipIndex);
+    _selectedClipIndex = _selectedClipIndex.clamp(0, nextClips.length - 1);
+    _preserveOverlayDurationIds.add(newOv.id);
+    _selectedOverlayId = newOv.id;
+    _commitProject(p.copyWith(
+      clips: nextClips,
+      overlayTracks: [...p.overlayTracks, newOv],
+    ));
+    if (clip.sourcePath.isNotEmpty && !hasSlicedThumbs) {
+      unawaited(_loadOverlayMediaPreviews(newOv.id, clip.sourcePath, OverlayTrackType.video));
+    }
+    return safeTrackIdx;
+  }
+
+  /// Lifts a clip off Main Track T1 up onto the next free overlay track (T2+).
+  bool demoteMainClipToOverlay(int clipIndex, {int preferredTrackIndex = 0}) {
+    return demoteMainClipToTrack(clipIndex, preferredTrackIndex: preferredTrackIndex) != null;
+  }
+
+  /// Swaps / flips a Main Track (T1) clip directly with a visual overlay clip (T2+),
+  /// exchanging their positions and preserving both clips' exact cut durations and frames.
+  bool swapMainClipWithOverlay(int clipIndex, String overlayId) {
+    final p = _currentProject;
+    if (p == null || p.clips.isEmpty) return false;
+    if (clipIndex < 0 || clipIndex >= p.clips.length) return false;
+    final ovIdx = p.overlayTracks.indexWhere((t) => t.id == overlayId);
+    if (ovIdx < 0) return false;
+    final ov = p.overlayTracks[ovIdx];
+    if (ov.type == OverlayTrackType.audio || ov.sourcePath.trim().isEmpty) return false;
+    if (isTrackLocked(1) || isOverlayTrackLocked(ov)) return false;
+
+    final clip = p.clips[clipIndex];
+    final ovDur = (ov.endTimeMs - ov.startTimeMs).clamp(500, 36000000);
+    final newMainClip = VideoClip(
+      id: _uuid.v4(),
+      sourcePath: ov.sourcePath,
+      sourceDurationMs: ov.sourceStartMs + ovDur,
+      trimStartMs: ov.sourceStartMs,
+      trimEndMs: ov.sourceStartMs + ovDur,
+      volume: ov.volume,
+      isMuted: ov.isMuted,
+      adjustments: ov.adjustments,
+      audioEffect: ov.audioEffect,
+      audioDsp: ov.audioDsp,
+      denoiseStrength: ov.denoiseStrength,
+      chromaKey: ov.chromaKey,
+      isAudioDetached: ov.isAudioDetached,
+    );
+
+    final clipDur = clip.effectiveDurationMs;
+    final newOvStart = ov.startTimeMs;
+    final newOvEnd = newOvStart + clipDur;
+    final newOverlay = ov.copyWith(
+      label: 'From T1 (${(clipDur / 1000.0).toStringAsFixed(1)}s)',
+      sourcePath: clip.sourcePath,
+      startTimeMs: newOvStart,
+      endTimeMs: newOvEnd,
+      sourceStartMs: clip.trimStartMs,
+      volume: clip.volume,
+      isMuted: clip.isMuted,
+      chromaKey: clip.chromaKey,
+      isAudioDetached: clip.isAudioDetached,
+    );
+
+    // Swap cached thumbnail frames cleanly
+    final oldOvThumbs = _overlayThumbnails[ov.id];
+    if (oldOvThumbs != null && oldOvThumbs.isNotEmpty) {
+      _sourceThumbnails[ov.sourcePath] = oldOvThumbs;
+    }
+    final srcThumbs = _sourceThumbnails[clip.sourcePath] ?? _thumbnails;
+    if (srcThumbs.isNotEmpty && clip.sourceDurationMs > 0) {
+      final startIdx = ((clip.trimStartMs / clip.sourceDurationMs) * srcThumbs.length)
+          .floor()
+          .clamp(0, srcThumbs.length - 1);
+      final endIdx = ((clip.trimEndMs / clip.sourceDurationMs) * srcThumbs.length)
+          .ceil()
+          .clamp(startIdx + 1, srcThumbs.length);
+      _overlayThumbnails[newOverlay.id] = srcThumbs.sublist(startIdx, endIdx);
+    }
+
+    final nextClips = List<VideoClip>.from(p.clips);
+    nextClips[clipIndex] = newMainClip;
+    final nextOverlays = List<OverlayTrackItem>.from(p.overlayTracks);
+    nextOverlays[ovIdx] = newOverlay;
+
+    _preserveOverlayDurationIds.add(newOverlay.id);
+    _selectedClipIndex = clipIndex;
+    _selectedOverlayId = newOverlay.id;
+    _commitProject(p.copyWith(clips: nextClips, overlayTracks: nextOverlays));
+    return true;
+  }
+
+  /// Flips the selected T1 clip with a visual clip on target overlay track (0=T2, 1=T3, ...).
+  /// Prefers a clip overlapping the selected T1 clip's time range; falls back to the first clip on that track.
+  bool swapMainTrackWithOverlayTrack(int clipIndex, int overlayTrackIndex) {
+    final p = _currentProject;
+    if (p == null || p.clips.isEmpty) return false;
+    if (clipIndex < 0 || clipIndex >= p.clips.length) return false;
+    int startMs = 0;
+    for (int i = 0; i < clipIndex; i++) {
+      startMs += p.clips[i].effectiveDurationMs;
+    }
+    final endMs = startMs + p.clips[clipIndex].effectiveDurationMs;
+
+    final candidates = p.overlayTracks
+        .where((t) =>
+            (t.type == OverlayTrackType.video || t.type == OverlayTrackType.image) &&
+            t.trackIndex == overlayTrackIndex)
+        .toList();
+    if (candidates.isEmpty) return false;
+
+    final overlapping = candidates.where(
+      (t) => startMs < t.endTimeMs && endMs > t.startTimeMs,
+    );
+    final chosen = overlapping.isNotEmpty ? overlapping.first : candidates.first;
+    return swapMainClipWithOverlay(clipIndex, chosen.id);
   }
 
   // Timeline Marker Points
@@ -2016,6 +3025,74 @@ class EditorController extends ChangeNotifier {
     await _engine.cancelExport();
     _exportState = ExportState.cancelled;
     notifyListeners();
+  }
+
+
+  /// Relinks a missing/moved/expired media path to a newly imported video file
+  /// while keeping all cuts, trims, FX, audio settings, masks, and keyframes intact.
+  Future<void> relinkMediaPath(String oldPath, String newPath) async {
+    final p = _currentProject;
+    if (p == null || newPath.isEmpty) return;
+
+    final updatedClips = p.clips
+        .map((c) => c.sourcePath == oldPath ? c.copyWith(sourcePath: newPath) : c)
+        .toList();
+    final updatedOverlays = p.overlayTracks
+        .map((o) => o.sourcePath == oldPath ? o.copyWith(sourcePath: newPath) : o)
+        .toList();
+    final updatedLibrary = p.mediaLibrary
+        .map(
+          (m) => m.sourcePath == oldPath
+              ? MediaLibraryItem(
+                  id: m.id,
+                  name: newPath.split(RegExp(r'[/\\]')).last,
+                  type: m.type,
+                  sourcePath: newPath,
+                  durationMs: m.durationMs,
+                )
+              : m,
+        )
+        .toList();
+
+    _commitProject(
+      p.copyWith(
+        clips: updatedClips,
+        overlayTracks: updatedOverlays,
+        mediaLibrary: updatedLibrary,
+        updatedAtIso: DateTime.now().toIso8601String(),
+      ),
+    );
+
+    if (updatedClips.isNotEmpty && updatedClips.first.sourcePath == newPath) {
+      _thumbnails = [];
+      _audioWaveform = [];
+      notifyListeners();
+      _engine.generateThumbnails(path: newPath, count: 14).then((frames) {
+        if (frames.isNotEmpty) {
+          _thumbnails = frames;
+          notifyListeners();
+        }
+      }).catchError((_) {});
+      _engine.extractAudioWaveform(path: newPath, sampleCount: 96).then((peaks) {
+        if (peaks.isNotEmpty) {
+          _audioWaveform = peaks;
+          notifyListeners();
+        }
+      }).catchError((_) {});
+    }
+
+    // Reload frames & waveforms for any T2+ overlay tracks referencing the relinked media
+    for (final item in updatedOverlays) {
+      if (item.sourcePath == newPath) {
+        _overlayThumbnails.remove(item.id);
+        _overlayWaveforms.remove(item.id);
+        unawaited(
+          _loadOverlayMediaPreviews(item.id, item.sourcePath, item.type),
+        );
+      }
+    }
+
+    await saveCurrentProjectNow(refreshList: true, notify: true);
   }
 
   void resetExportState() {
