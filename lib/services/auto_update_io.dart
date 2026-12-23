@@ -16,7 +16,7 @@ Future<UpdateInfo?> checkForUpdatePlatform({
 }) async {
   HttpClient? client;
   try {
-    client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+    client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
     final request = await client.getUrl(Uri.parse(apiUrl));
     request.followRedirects = true;
     request.maxRedirects = 8;
@@ -34,28 +34,15 @@ Future<UpdateInfo?> checkForUpdatePlatform({
     final htmlUrl = (json['html_url'] as String?) ?? fallbackReleaseUrl;
     final assets = (json['assets'] as List<dynamic>? ?? []);
 
-    String? downloadUrl;
-    String? assetName;
-    final matchTokens = _platformAssetTokens();
-    for (final raw in assets) {
-      if (raw is! Map<String, dynamic>) continue;
-      final name = ((raw['name'] as String?) ?? '').toLowerCase();
-      final url = raw['browser_download_url'] as String?;
-      if (url == null || url.isEmpty) continue;
-      if (matchTokens.any((tok) => name.contains(tok))) {
-        downloadUrl = url;
-        assetName = raw['name'] as String?;
-        break;
-      }
-    }
+    final picked = _pickBestAsset(assets);
 
     return UpdateInfo(
       latestVersion: tag,
       currentVersion: currentVersion,
       releaseNotes: notes,
       releaseUrl: htmlUrl,
-      downloadUrl: downloadUrl,
-      assetName: assetName,
+      downloadUrl: picked?.$1,
+      assetName: picked?.$2,
     );
   } catch (_) {
     return null;
@@ -64,13 +51,63 @@ Future<UpdateInfo?> checkForUpdatePlatform({
   }
 }
 
-List<String> _platformAssetTokens() {
-  if (Platform.isMacOS) return ['macos', '.dmg', '.zip'];
-  if (Platform.isWindows) return ['windows', '.exe', '.msi', '.zip'];
-  if (Platform.isLinux) return ['linux', '.appimage', '.tar.gz'];
-  if (Platform.isAndroid) return ['.apk', 'android'];
-  if (Platform.isIOS) return ['.ipa', 'ios'];
-  return const [];
+/// Priority-ordered asset picker.
+/// CRITICAL: On Android, ONLY `.apk` is installable on-device; `.aab` (Play Store bundle)
+/// must NEVER be selected because Android PackageInstaller rejects it.
+(String, String)? _pickBestAsset(List<dynamic> assets) {
+  final parsed = <(String lowerName, String origName, String url)>[];
+  for (final raw in assets) {
+    if (raw is! Map<String, dynamic>) continue;
+    final origName = (raw['name'] as String?) ?? '';
+    final url = raw['browser_download_url'] as String?;
+    if (origName.isEmpty || url == null || url.isEmpty) continue;
+    final lower = origName.toLowerCase();
+    // Skip non-installable metadata files
+    if (lower.endsWith('.sha256') || lower.endsWith('.sha1') || lower.endsWith('.sig')) {
+      continue;
+    }
+    parsed.add((lower, origName, url));
+  }
+
+  List<bool Function(String)> rules;
+  if (Platform.isAndroid) {
+    rules = [
+      (n) => n.endsWith('.apk') && n.contains('arm64'),
+      (n) => n.endsWith('.apk'),
+    ];
+  } else if (Platform.isWindows) {
+    rules = [
+      (n) => n.contains('windows') && n.endsWith('.exe'),
+      (n) => n.contains('windows') && n.endsWith('.msi'),
+      (n) => n.contains('windows') && n.endsWith('.zip'),
+    ];
+  } else if (Platform.isMacOS) {
+    rules = [
+      (n) => n.contains('macos') && n.endsWith('.dmg'),
+      (n) => n.contains('macos') && n.endsWith('.zip'),
+    ];
+  } else if (Platform.isLinux) {
+    rules = [
+      (n) => n.contains('linux') && n.endsWith('.appimage'),
+      (n) => n.contains('linux') && (n.endsWith('.tar.gz') || n.endsWith('.tgz')),
+    ];
+  } else if (Platform.isIOS) {
+    rules = [
+      (n) => n.endsWith('.ipa'),
+      (n) => n.contains('ios') && n.endsWith('.zip'),
+    ];
+  } else {
+    return null;
+  }
+
+  for (final match in rules) {
+    for (final item in parsed) {
+      if (match(item.$1)) {
+        return (item.$3, item.$2);
+      }
+    }
+  }
+  return null;
 }
 
 Future<String> _resolveDownloadDir() async {
@@ -83,6 +120,25 @@ Future<String> _resolveDownloadDir() async {
   return Directory.systemTemp.path;
 }
 
+String _friendlyError(Object e) {
+  if (e is HttpException) {
+    final msg = e.message;
+    if (msg.toLowerCase().contains('connection closed')) {
+      return 'Network connection dropped during download. Please check your connection and tap Update & Restart again.';
+    }
+    return 'Download error: $msg';
+  }
+  if (e is SocketException) {
+    return 'No stable internet connection. Please retry.';
+  }
+  if (e is TimeoutException) {
+    return 'Download timed out. Please retry.';
+  }
+  final text = e.toString();
+  final uriIdx = text.indexOf(', uri =');
+  return uriIdx > 0 ? text.substring(0, uriIdx) : text;
+}
+
 Future<String?> downloadAndInstallPlatform(
   UpdateInfo info, {
   void Function(double progress)? onProgress,
@@ -90,57 +146,141 @@ Future<String?> downloadAndInstallPlatform(
 }) async {
   final url = info.downloadUrl;
   if (url == null || url.isEmpty) {
-    return 'No matching installer asset found for this platform. Release: ${info.releaseUrl}';
+    return 'No installable file found for this platform. Open: ${info.releaseUrl}';
   }
 
-  HttpClient? client;
-  try {
-    onStatus?.call('Connecting to GitHub Releases...');
-    client = HttpClient()..connectionTimeout = const Duration(seconds: 25);
-    final request = await client.getUrl(Uri.parse(url));
-    request.followRedirects = true;
-    request.maxRedirects = 10;
-    request.headers.set(
-      HttpHeaders.userAgentHeader,
-      '${AppMeta.appName}/${info.currentVersion}',
-    );
-    final response = await request.close();
-    if (response.statusCode != 200) {
-      return 'Download failed (HTTP ${response.statusCode})';
-    }
+  if (Platform.isAndroid &&
+      info.assetName != null &&
+      info.assetName!.toLowerCase().endsWith('.aab')) {
+    return 'This release only has an .aab file (Play Store bundle). Upload VideoEditsPro-android.apk to GitHub Releases.';
+  }
 
-    final fileName = info.assetName ?? 'VideoEditsPro_update_package';
-    final downloadDir = await _resolveDownloadDir();
-    final outFile = File('$downloadDir${Platform.pathSeparator}$fileName');
-    if (outFile.existsSync()) {
-      try {
-        outFile.deleteSync();
-      } catch (_) {}
-    }
+  final fileName = info.assetName ??
+      (Platform.isAndroid ? 'VideoEditsPro-android.apk' : 'VideoEditsPro_update_package');
+  final downloadDir = await _resolveDownloadDir();
+  final outFile = File('$downloadDir${Platform.pathSeparator}$fileName');
+  final partFile = File('${outFile.path}.part');
 
-    onStatus?.call('Downloading ${info.latestVersion}...');
-    final sink = outFile.openWrite();
-    final total = response.contentLength;
-    int received = 0;
+  if (partFile.existsSync()) {
+    try {
+      partFile.deleteSync();
+    } catch (_) {}
+  }
 
-    await for (final chunk in response) {
-      sink.add(chunk);
-      received += chunk.length;
-      if (total > 0) {
-        onProgress?.call((received / total).clamp(0.0, 1.0));
+  const maxAttempts = 4;
+  int received = 0;
+  int total = -1;
+  Object? lastError;
+
+  for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+    HttpClient? client;
+    IOSink? sink;
+    try {
+      if (attempt == 1) {
+        onStatus?.call('Connecting to GitHub Releases...');
+      } else {
+        onStatus?.call('Resuming download (attempt $attempt/$maxAttempts)...');
+        await Future<void>.delayed(Duration(milliseconds: 700 * attempt));
       }
-    }
-    await sink.close();
-    onProgress?.call(1.0);
-    onStatus?.call('Installing update...');
 
+      client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 25)
+        ..idleTimeout = const Duration(seconds: 45)
+        ..autoUncompress = false;
+
+      final request = await client.getUrl(Uri.parse(url));
+      request.followRedirects = true;
+      request.maxRedirects = 10;
+      request.headers.set(
+        HttpHeaders.userAgentHeader,
+        '${AppMeta.appName}/${info.currentVersion}',
+      );
+      request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
+      if (received > 0) {
+        request.headers.set(HttpHeaders.rangeHeader, 'bytes=$received-');
+      }
+
+      final response = await request.close();
+      final okStatus = response.statusCode == 200 || response.statusCode == 206;
+      if (!okStatus) {
+        return 'Download failed (HTTP ${response.statusCode}). Please try again.';
+      }
+
+      final isPartial = response.statusCode == 206;
+      if (!isPartial && received > 0) {
+        // Server ignored Range header; restart cleanly.
+        received = 0;
+        if (partFile.existsSync()) partFile.deleteSync();
+      }
+
+      if (total <= 0) {
+        if (isPartial) {
+          final contentRange = response.headers.value('content-range') ?? '';
+          final slash = contentRange.lastIndexOf('/');
+          if (slash >= 0) {
+            total = int.tryParse(contentRange.substring(slash + 1).trim()) ?? -1;
+          }
+        } else if (response.contentLength > 0) {
+          total = response.contentLength;
+        }
+      }
+
+      onStatus?.call('Downloading ${info.latestVersion}...');
+      sink = partFile.openWrite(mode: isPartial ? FileMode.append : FileMode.write);
+
+      await for (final chunk in response) {
+        sink.add(chunk);
+        received += chunk.length;
+        if (total > 0) {
+          onProgress?.call((received / total).clamp(0.0, 1.0));
+        }
+      }
+      await sink.flush();
+      await sink.close();
+      sink = null;
+
+      if (total > 0 && received < total) {
+        lastError = const HttpException('Connection closed while receiving data');
+        continue;
+      }
+
+      // Download complete — move .part -> final file
+      if (outFile.existsSync()) {
+        try {
+          outFile.deleteSync();
+        } catch (_) {}
+      }
+      await partFile.rename(outFile.path);
+      lastError = null;
+      break;
+    } catch (e) {
+      lastError = e;
+      try {
+        await sink?.flush();
+        await sink?.close();
+      } catch (_) {}
+    } finally {
+      client?.close(force: true);
+    }
+  }
+
+  if (lastError != null || !outFile.existsSync() || outFile.lengthSync() < 1024) {
+    return _friendlyError(
+      lastError ?? const HttpException('Download incomplete. Please retry.'),
+    );
+  }
+
+  onProgress?.call(1.0);
+  onStatus?.call('Installing update...');
+
+  try {
     if (Platform.isAndroid) {
       final result = await _nativeChannel.invokeMethod<String>(
         'installApk',
         {'path': outFile.path},
       );
       if (result == 'PERMISSION_REQUIRED') {
-        return 'Allow "Install unknown apps" once for VideoEditsPro, then tap Update Now again.';
+        return 'Allow "Install unknown apps" once for VideoEditsPro, then tap Update & Restart again.';
       }
       if (result == 'STARTED') {
         onStatus?.call('Installer launched. Tap Install to finish.');
@@ -192,9 +332,7 @@ Future<String?> downloadAndInstallPlatform(
 
     return null;
   } catch (e) {
-    return 'Update failed: $e';
-  } finally {
-    client?.close(force: true);
+    return _friendlyError(e);
   }
 }
 

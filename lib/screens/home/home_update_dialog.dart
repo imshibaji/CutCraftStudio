@@ -77,6 +77,7 @@ extension _HomeUpdateDialogExt on _HomeScreenState {
               ),
             ],
           ),
+          scrollable: true,
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -139,13 +140,18 @@ extension _HomeUpdateDialogExt on _HomeScreenState {
               ],
               if (!downloading && statusMsg.isNotEmpty) ...[
                 const SizedBox(height: 10),
-                Text(
-                  statusMsg,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: isError
-                        ? EditorTheme.warning
-                        : EditorTheme.success,
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 110),
+                  child: SingleChildScrollView(
+                    child: Text(
+                      statusMsg,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: isError
+                            ? EditorTheme.warning
+                            : EditorTheme.success,
+                      ),
+                    ),
                   ),
                 ),
               ],

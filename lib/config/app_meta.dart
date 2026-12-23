@@ -1,7 +1,7 @@
 class AppMeta {
   static const String appName = 'VideoEditsPro';
-  static const String version = '1.3.6';
-  static const String buildNumber = '118';
+  static const String version = '1.3.7';
+  static const String buildNumber = '119';
   static const String fullVersion = '$version+$buildNumber';
   static const String methodChannelName = 'com.cutcraft.video_editor/engine';
   static const String exportProgressChannelName =
