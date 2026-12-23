@@ -196,6 +196,8 @@ class EditorController extends ChangeNotifier {
   ExportPreset _selectedPreset = ExportPreset.defaultPreset;
   int _selectedFps = 30;
   VideoCodec _selectedCodec = VideoCodec.h264;
+  ExportQualityProfile _selectedQuality = ExportQualityProfile.balanced;
+  bool _optimizeFileSize = true;
   ExportState _exportState = ExportState.idle;
   double _exportProgress = 0.0;
   String? _exportedFilePath;
@@ -229,6 +231,8 @@ class EditorController extends ChangeNotifier {
   ExportPreset get selectedPreset => _selectedPreset;
   int get selectedFps => _selectedFps;
   VideoCodec get selectedCodec => _selectedCodec;
+  ExportQualityProfile get selectedQuality => _selectedQuality;
+  bool get optimizeFileSize => _optimizeFileSize;
   ExportState get exportState => _exportState;
   double get exportProgress => _exportProgress;
   String? get exportedFilePath => _exportedFilePath;
@@ -2964,6 +2968,16 @@ class EditorController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void selectExportQuality(ExportQualityProfile quality) {
+    _selectedQuality = quality;
+    notifyListeners();
+  }
+
+  void setOptimizeFileSize(bool enabled) {
+    _optimizeFileSize = enabled;
+    notifyListeners();
+  }
+
   Future<void> startExport() async {
     final project = _currentProject;
     if (project == null) return;
@@ -2980,6 +2994,8 @@ class EditorController extends ChangeNotifier {
       preset: _selectedPreset,
       fps: _selectedFps,
       codec: _selectedCodec,
+      quality: _selectedQuality,
+      optimizeFileSize: _optimizeFileSize,
     );
 
     if (!_capabilities.isNativeEngineAvailable) {

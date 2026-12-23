@@ -34,7 +34,9 @@ import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
@@ -380,6 +382,7 @@ class VideoEnginePlugin(
 
         val targetHeight = (exportMap["height"] as? Number)?.toInt() ?: 1080
         val codecMime = (exportMap["codec"] as? String) ?: MimeTypes.VIDEO_H264
+        val targetVideoBitrateBps = (exportMap["videoBitrateBps"] as? Number)?.toInt() ?: 4_000_000
         val adjustments = projectMap["adjustments"] as? Map<String, Any>
         val filterPreset = adjustments?.get("filterPreset") as? String ?: "none"
 
@@ -429,9 +432,18 @@ class VideoEnginePlugin(
 
         cancelActiveExport()
 
+        val encoderFactory = DefaultEncoderFactory.Builder(context)
+            .setRequestedVideoEncoderSettings(
+                VideoEncoderSettings.Builder()
+                    .setBitrate(targetVideoBitrateBps)
+                    .build()
+            )
+            .build()
+
         val transformer = Transformer.Builder(context)
             .setVideoMimeType(codecMime)
             .setAudioMimeType(MimeTypes.AUDIO_AAC)
+            .setEncoderFactory(encoderFactory)
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     stopProgressPolling()

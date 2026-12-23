@@ -8,6 +8,24 @@ enum VideoCodec {
   final String subtitle;
 }
 
+enum ExportQualityProfile {
+  compact('Smallest', 'Max compression (~52% smaller)', 0.48, 96000),
+  balanced('Balanced', 'Best size/quality (~35% smaller)', 0.65, 128000),
+  high('High', 'Maximum master detail', 1.0, 192000);
+
+  const ExportQualityProfile(
+    this.label,
+    this.subtitle,
+    this.videoBitrateMultiplier,
+    this.targetAudioBitrateBps,
+  );
+
+  final String label;
+  final String subtitle;
+  final double videoBitrateMultiplier;
+  final int targetAudioBitrateBps;
+}
+
 class ExportPreset {
   const ExportPreset({
     required this.id,
@@ -29,14 +47,32 @@ class ExportPreset {
   final int audioBitrateBps;
   final String description;
 
-  /// Returns adjusted video bitrate based on FPS and codec efficiency.
+  /// Returns adjusted video bitrate based on FPS, codec efficiency & quality profile.
   int effectiveVideoBitrateBps({
     required int fps,
     required VideoCodec codec,
+    ExportQualityProfile quality = ExportQualityProfile.balanced,
+    bool optimizeFileSize = true,
   }) {
     final double fpsMultiplier = fps >= 60 ? 1.5 : (fps <= 24 ? 0.85 : 1.0);
     final double codecMultiplier = codec == VideoCodec.h265 ? 0.65 : 1.0;
-    return (videoBitrateBps30fps * fpsMultiplier * codecMultiplier).round();
+    final double qMult =
+        optimizeFileSize ? quality.videoBitrateMultiplier : 1.0;
+    final int minFloor = height <= 240 ? 180000 : (height <= 480 ? 450000 : 850000);
+    final int raw =
+        (videoBitrateBps30fps * fpsMultiplier * codecMultiplier * qMult).round();
+    return raw < minFloor ? minFloor : raw;
+  }
+
+  /// Returns optimized audio bitrate without noticeable speech/music degradation.
+  int effectiveAudioBitrateBps({
+    ExportQualityProfile quality = ExportQualityProfile.balanced,
+    bool optimizeFileSize = true,
+  }) {
+    if (!optimizeFileSize) return audioBitrateBps;
+    return audioBitrateBps < quality.targetAudioBitrateBps
+        ? audioBitrateBps
+        : quality.targetAudioBitrateBps;
   }
 
   /// Estimates output file size in megabytes for a given duration.
@@ -44,11 +80,21 @@ class ExportPreset {
     required Duration duration,
     required int fps,
     required VideoCodec codec,
+    ExportQualityProfile quality = ExportQualityProfile.balanced,
+    bool optimizeFileSize = true,
   }) {
     final double seconds = duration.inMilliseconds / 1000.0;
     if (seconds <= 0) return 0;
-    final int totalBps =
-        effectiveVideoBitrateBps(fps: fps, codec: codec) + audioBitrateBps;
+    final int totalBps = effectiveVideoBitrateBps(
+          fps: fps,
+          codec: codec,
+          quality: quality,
+          optimizeFileSize: optimizeFileSize,
+        ) +
+        effectiveAudioBitrateBps(
+          quality: quality,
+          optimizeFileSize: optimizeFileSize,
+        );
     final double bytes = (totalBps * seconds) / 8.0;
     return bytes / (1024 * 1024);
   }
@@ -145,14 +191,27 @@ class ExportConfig {
     required this.preset,
     this.fps = 30,
     this.codec = VideoCodec.h264,
+    this.quality = ExportQualityProfile.balanced,
+    this.optimizeFileSize = true,
   });
 
   final ExportPreset preset;
   final int fps;
   final VideoCodec codec;
+  final ExportQualityProfile quality;
+  final bool optimizeFileSize;
 
-  int get effectiveVideoBitrateBps =>
-      preset.effectiveVideoBitrateBps(fps: fps, codec: codec);
+  int get effectiveVideoBitrateBps => preset.effectiveVideoBitrateBps(
+        fps: fps,
+        codec: codec,
+        quality: quality,
+        optimizeFileSize: optimizeFileSize,
+      );
+
+  int get effectiveAudioBitrateBps => preset.effectiveAudioBitrateBps(
+        quality: quality,
+        optimizeFileSize: optimizeFileSize,
+      );
 
   Map<String, dynamic> toMap() {
     return {
@@ -161,8 +220,10 @@ class ExportConfig {
       'height': preset.height,
       'fps': fps,
       'codec': codec.mimeType,
+      'quality': quality.name,
+      'optimizeFileSize': optimizeFileSize,
       'videoBitrateBps': effectiveVideoBitrateBps,
-      'audioBitrateBps': preset.audioBitrateBps,
+      'audioBitrateBps': effectiveAudioBitrateBps,
     };
   }
 }

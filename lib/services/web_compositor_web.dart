@@ -327,8 +327,8 @@ Future<WebCompositeResult> renderCompositeVideoImpl({
   const candidates = <({String mime, String ext})>[
     (mime: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', ext: 'mp4'),
     (mime: 'video/mp4', ext: 'mp4'),
-    (mime: 'video/webm;codecs=vp8,opus', ext: 'webm'),
     (mime: 'video/webm;codecs=vp9,opus', ext: 'webm'),
+    (mime: 'video/webm;codecs=vp8,opus', ext: 'webm'),
     (mime: 'video/webm', ext: 'webm'),
   ];
   String mimeType = 'video/webm';
@@ -341,11 +341,12 @@ Future<WebCompositeResult> renderCompositeVideoImpl({
     }
   }
 
-  final videoBitrate = width >= 1920 ? 5000000 : (width >= 1280 ? 3000000 : 1800000);
+  final targetVideoBps = config.effectiveVideoBitrateBps.clamp(250000, 12000000);
+  final targetAudioBps = config.effectiveAudioBitrateBps.clamp(48000, 192000);
   final recorder = html.MediaRecorder(stream, {
     'mimeType': mimeType,
-    'videoBitsPerSecond': videoBitrate,
-    'audioBitsPerSecond': 128000,
+    'videoBitsPerSecond': targetVideoBps,
+    'audioBitsPerSecond': targetAudioBps,
   });
   final chunks = <html.Blob>[];
   final stopCompleter = Completer<void>();

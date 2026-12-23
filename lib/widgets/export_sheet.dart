@@ -295,6 +295,78 @@ class ExportSheet extends StatelessWidget {
                   }).toList(),
                 ),
 
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Smart Size Optimization',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: EditorTheme.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            'Minimum file size with crisp video & audio',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: EditorTheme.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Switch(
+                      value: controller.optimizeFileSize,
+                      activeColor: EditorTheme.accent,
+                      onChanged: controller.setOptimizeFileSize,
+                    ),
+                  ],
+                ),
+                if (controller.optimizeFileSize) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: ExportQualityProfile.values.map((q) {
+                      final isSelected = controller.selectedQuality == q;
+                      return Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: OutlinedButton(
+                            onPressed: () => controller.selectExportQuality(q),
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: isSelected
+                                  ? EditorTheme.accentSoft
+                                  : EditorTheme.surfaceElevated,
+                              side: BorderSide(
+                                color: isSelected
+                                    ? EditorTheme.accent
+                                    : EditorTheme.border,
+                              ),
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            child: Text(
+                              q.label,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: isSelected
+                                    ? EditorTheme.accent
+                                    : EditorTheme.textPrimary,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ],
                 if (state == ExportState.error &&
                     controller.exportError != null) ...[
                   const SizedBox(height: 12),
