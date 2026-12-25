@@ -76,6 +76,7 @@ class ExportSheet extends StatelessWidget {
               ] else if (state == ExportState.completed) ...[
                 _ExportCompletedView(
                   filePath: controller.exportedFilePath ?? '',
+                  galleryPath: controller.gallerySavedPath,
                   presetLabel: controller.selectedPreset.label,
                   sourceUrl: controller.lastWebDownloadUrl ??
                       ((controller.currentProject?.clips.isNotEmpty ?? false)
@@ -367,6 +368,38 @@ class ExportSheet extends StatelessWidget {
                     }).toList(),
                   ),
                 ],
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Auto-Save to Gallery',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: EditorTheme.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            'Automatically saves rendered video to Movies/VideoEditsPro',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: EditorTheme.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Switch(
+                      value: controller.autoSaveToGallery,
+                      activeColor: EditorTheme.accent,
+                      onChanged: controller.setAutoSaveToGallery,
+                    ),
+                  ],
+                ),
                 if (state == ExportState.error &&
                     controller.exportError != null) ...[
                   const SizedBox(height: 12),
@@ -457,9 +490,11 @@ class _ExportCompletedView extends StatelessWidget {
     required this.onShare,
     required this.onDone,
     this.sourceUrl = '',
+    this.galleryPath,
   });
 
   final String filePath;
+  final String? galleryPath;
   final String presetLabel;
   final VoidCallback onShare;
   final VoidCallback onDone;
@@ -529,6 +564,34 @@ class _ExportCompletedView extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 4),
+              if (galleryPath != null && galleryPath!.isNotEmpty) ...[
+                Container(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: EditorTheme.accentSoft,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: EditorTheme.accent.withValues(alpha: 0.4)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.photo_library_rounded,
+                          size: 14, color: EditorTheme.secondary),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Saved to Gallery: $galleryPath',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: EditorTheme.secondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               SelectableText(
                 'File: $fileName',
                 style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),

@@ -2,6 +2,10 @@ package com.cutcraft.video_editor
 
 import android.content.Context
 import android.content.Intent
+import android.content.ContentValues
+import android.media.MediaScannerConnection
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import android.view.WindowManager
@@ -127,6 +131,17 @@ class VideoEnginePlugin(
             }
             "getCacheDir" -> {
                 result.success(context.cacheDir.absolutePath)
+            }
+            "saveToGallery" -> {
+                val path = call.argument<String>("path")
+                if (path.isNullOrEmpty()) {
+                    result.error("INVALID_ARGS", "Missing video path", null)
+                    return
+                }
+                worker.execute {
+                    val savedMsg = saveVideoToGallery(path)
+                    mainHandler.post { result.success(savedMsg) }
+                }
             }
             "getCacheSizeBytes" -> {
                 worker.execute {
@@ -556,6 +571,56 @@ class VideoEnginePlugin(
                     child.delete()
                 }
             }
+        }
+    }
+
+    private fun saveVideoToGallery(sourcePath: String): String {
+        val srcFile = File(sourcePath)
+        if (!srcFile.exists()) return "ERROR:File not found"
+        val displayName = srcFile.name.ifBlank { "VDP_${System.currentTimeMillis()}.mp4" }
+
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
+                    put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                    put(
+                        MediaStore.Video.Media.RELATIVE_PATH,
+                        "${Environment.DIRECTORY_MOVIES}/VideoEditsPro"
+                    )
+                    put(MediaStore.Video.Media.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: return "ERROR:Could not create gallery entry"
+
+                resolver.openOutputStream(uri)?.use { out ->
+                    srcFile.inputStream().use { input -> input.copyTo(out) }
+                } ?: return "ERROR:Could not write to gallery"
+
+                values.clear()
+                values.put(MediaStore.Video.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                "Movies/VideoEditsPro/$displayName"
+            } else {
+                @Suppress("DEPRECATION")
+                val moviesDir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
+                    "VideoEditsPro"
+                )
+                if (!moviesDir.exists()) moviesDir.mkdirs()
+                val dest = File(moviesDir, displayName)
+                srcFile.copyTo(dest, overwrite = true)
+                MediaScannerConnection.scanFile(
+                    context,
+                    arrayOf(dest.absolutePath),
+                    arrayOf("video/mp4"),
+                    null
+                )
+                "Movies/VideoEditsPro/$displayName"
+            }
+        } catch (e: Exception) {
+            "ERROR:${e.message ?: "Gallery save failed"}"
         }
     }
 }

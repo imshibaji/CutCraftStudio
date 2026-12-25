@@ -1,6 +1,6 @@
 # VideoEditsPro
 
-**Version:** `1.3.7+119`  
+**Version:** `1.3.9+121`  
 **Repository:** `https://github.com/imshibaji/VideoEditsPro`  
 **Theme:** Studio Teal / Emerald Dark UI  
 **Targets:** Android • iOS • Web (Chrome / Edge) • macOS • Windows • Linux
@@ -71,7 +71,7 @@ flutter doctor -v
 git clone https://github.com/imshibaji/VideoEditsPro.git
 cd VideoEditsPro
 ```
-*(Or extract the downloaded `VideoEditsPro_v1.3.7.zip` archive and `cd` into the project directory.)*
+*(Or extract the downloaded `VideoEditsPro_v1.3.9.zip` archive and `cd` into the project directory.)*
 
 ### Step 2: Install Dependencies
 ```bash
@@ -158,7 +158,7 @@ flutter build ios --release --no-codesign
 
 ## Automated GitHub Actions Releases
 
-Pushing a semantic version tag (`v1.3.7`, `v1.3.7`, etc.) triggers `.github/workflows/multiplatform-release.yml`, which builds and attaches all platform artifacts to GitHub Releases:
+Pushing a semantic version tag (`v1.3.9`, `v1.3.9`, etc.) triggers `.github/workflows/multiplatform-release.yml`, which builds and attaches all platform artifacts to GitHub Releases:
 
 - `VideoEditsPro-android.apk` & `VideoEditsPro-android.aab`
 - `VideoEditsPro-web.zip`
@@ -169,8 +169,8 @@ Pushing a semantic version tag (`v1.3.7`, `v1.3.7`, etc.) triggers `.github/work
 
 ```bash
 git add .
-git commit -m "Release v1.3.7"
-git tag v1.3.7
+git commit -m "Release v1.3.9"
+git tag v1.3.9
 git push origin main --tags
 ```
 

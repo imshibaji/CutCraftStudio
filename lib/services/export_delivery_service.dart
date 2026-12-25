@@ -12,6 +12,11 @@ class ExportDeliveryService {
   }) =>
       impl.triggerWebDownloadImpl(sourceUrl: sourceUrl, fileName: fileName);
 
+  /// Saves a rendered MP4 video to the device Gallery (Movies/VideoEditsPro on Android).
+  /// Returns saved location string on success, or null if not applicable/failed.
+  static Future<String?> saveToGallery(String filePath) =>
+      impl.saveToGalleryImpl(filePath);
+
   /// Reveals / opens the exported file or its containing folder on Desktop (macOS/Windows/Linux).
   /// Returns null on success, or an error/guidance message otherwise.
   static Future<String?> openExportLocation(String filePath) =>

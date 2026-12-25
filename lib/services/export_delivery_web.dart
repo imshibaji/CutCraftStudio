@@ -19,6 +19,11 @@ Future<bool> triggerWebDownloadImpl({
   }
 }
 
+Future<String?> saveToGalleryImpl(String filePath) async {
+  // Web compositor automatically triggers a download to the browser Downloads folder.
+  return null;
+}
+
 Future<String?> openExportLocationImpl(String filePath) async {
   return 'Check your browser Downloads folder for $filePath';
 }

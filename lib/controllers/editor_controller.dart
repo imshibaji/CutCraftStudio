@@ -8,6 +8,7 @@ import '../models/device_capabilities.dart';
 import '../models/export_preset.dart';
 import '../models/timeline_models.dart';
 import '../services/project_storage_service.dart';
+import '../services/export_delivery_service.dart';
 import '../services/video_engine_channel.dart';
 import '../services/web_audio_dsp_service.dart';
 
@@ -198,6 +199,8 @@ class EditorController extends ChangeNotifier {
   VideoCodec _selectedCodec = VideoCodec.h264;
   ExportQualityProfile _selectedQuality = ExportQualityProfile.balanced;
   bool _optimizeFileSize = true;
+  bool _autoSaveToGallery = true;
+  String? _gallerySavedPath;
   ExportState _exportState = ExportState.idle;
   double _exportProgress = 0.0;
   String? _exportedFilePath;
@@ -233,6 +236,8 @@ class EditorController extends ChangeNotifier {
   VideoCodec get selectedCodec => _selectedCodec;
   ExportQualityProfile get selectedQuality => _selectedQuality;
   bool get optimizeFileSize => _optimizeFileSize;
+  bool get autoSaveToGallery => _autoSaveToGallery;
+  String? get gallerySavedPath => _gallerySavedPath;
   ExportState get exportState => _exportState;
   double get exportProgress => _exportProgress;
   String? get exportedFilePath => _exportedFilePath;
@@ -2978,6 +2983,11 @@ class EditorController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setAutoSaveToGallery(bool enabled) {
+    _autoSaveToGallery = enabled;
+    notifyListeners();
+  }
+
   Future<void> startExport() async {
     final project = _currentProject;
     if (project == null) return;
@@ -2986,6 +2996,7 @@ class EditorController extends ChangeNotifier {
     _exportProgress = 0.0;
     _exportError = null;
     _exportedFilePath = null;
+    _gallerySavedPath = null;
     _lastWebDownloadUrl = null;
     _exportCancelRequested = false;
     notifyListeners();
@@ -3010,6 +3021,15 @@ class EditorController extends ChangeNotifier {
         _exportState = ExportState.completed;
         _exportedFilePath = event.outputPath;
         _exportSub?.cancel();
+        final outPath = event.outputPath;
+        if (_autoSaveToGallery && outPath != null && outPath.isNotEmpty) {
+          ExportDeliveryService.saveToGallery(outPath).then((saved) {
+            if (saved != null && saved.isNotEmpty) {
+              _gallerySavedPath = saved;
+              notifyListeners();
+            }
+          });
+        }
       } else if (event.status == 'cancelled') {
         _exportState = ExportState.cancelled;
         _exportSub?.cancel();
